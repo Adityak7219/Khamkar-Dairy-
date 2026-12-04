@@ -38,24 +38,12 @@
             </button>
             {% endif %}
 
-            {% if user.is_staff or user.profile.role == 'admin' or user.profile.role == 'delivery_boy' %}
+            {% if user.email|lower == 'khamkaraditya65@gmail.com' or user.profile.role == 'delivery_boy' %}
             <a href="{% url 'delivery_dashboard' %}" class="admin-panel-btn" style="text-decoration:none; background:#0284c7; border-color:#0284c7;">
                 <span class="admin-icon">🛵</span>
                 <span>Delivery App</span>
             </a>
             {% endif %}
-
-            <!-- NOTIFICATION -->
-            <div class="icon-box" onclick="openNotifications()">
-                🔔
-                <span class="badge">3</span>
-            </div>
-
-            <!-- CART -->
-            <div class="icon-box" onclick="openCart()">
-                🛒
-                <span class="badge">{{ cart_count }}</span>
-            </div>
 
         </div>
 
@@ -549,6 +537,6 @@
     </nav>
 
 </body>
-<script src="{% static 'js/Profile.js' %}"></script>
+<script src="{% static 'js/Profile.js' %}?v=20261202"></script>
 
 </html>

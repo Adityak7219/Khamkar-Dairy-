@@ -18,7 +18,7 @@ const csrftoken = getCookie('csrftoken');
    PRODUCT DATA
 ===================================================== */
 
-const products = window.DB_PRODUCTS || [
+let products = window.DB_PRODUCTS || [
 
     {
         id: 1,
@@ -1539,3 +1539,66 @@ function closeProductModal() {
     backdrop.classList.remove('show');
     setTimeout(() => backdrop.style.display = 'none', 300);
 }
+
+/* =====================================================
+   REAL-TIME PRODUCT SYNC FOR CUSTOMERS
+===================================================== */
+
+let lastShopProductsSignature = JSON.stringify(products);
+let shopSyncInFlight = false;
+
+function syncShopProducts() {
+    if (shopSyncInFlight) return;
+    shopSyncInFlight = true;
+
+    fetch('/api/products/', {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    })
+    .then(function (res) {
+        if (!res.ok) throw new Error('Failed to fetch products');
+        return res.json();
+    })
+    .then(function (data) {
+        if (!data || !Array.isArray(data.products)) return;
+        const signature = JSON.stringify(data.products);
+        if (signature !== lastShopProductsSignature) {
+            lastShopProductsSignature = signature;
+            products = data.products;
+            window.DB_PRODUCTS = data.products;
+            displayProducts();
+        }
+    })
+    .catch(function (err) {
+        console.error('Shop product sync error:', err);
+    })
+    .finally(function () {
+        shopSyncInFlight = false;
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    syncShopProducts();
+    setInterval(function () {
+        if (document.visibilityState === 'visible') {
+            syncShopProducts();
+        }
+    }, 1500);
+});
+
+if (typeof BroadcastChannel !== 'undefined') {
+    const shopSyncChannel = new BroadcastChannel('dairy_products_sync');
+    shopSyncChannel.onmessage = function (event) {
+        if (event.data && event.data.type === 'products_updated') {
+            syncShopProducts();
+        }
+    };
+}
+
+window.addEventListener('focus', syncShopProducts);
+document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') {
+        syncShopProducts();
+    }
+});

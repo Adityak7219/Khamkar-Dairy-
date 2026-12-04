@@ -315,3 +315,134 @@ function toggleHomeFavorite(productId, buttonElem, event) {
     // Start carousel
     startAutoRotate();
 })();
+
+
+/* ================= REAL-TIME POPULAR PRODUCTS SYNC ================= */
+
+let lastHomeProductsSignature = null;
+let homeProductSyncInFlight = false;
+
+function escapeHomeHtml(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function renderHomePopularProducts(popularProducts) {
+    const container = document.querySelector('.products');
+    if (!container || !Array.isArray(popularProducts)) return;
+
+    // Preserve any quantities the user already adjusted on cards
+    const existingQtys = {};
+    container.querySelectorAll('.product').forEach(function(card) {
+        const btn = card.querySelector('.add-cart');
+        const qtySpan = card.querySelector('.quantity span');
+        if (btn && qtySpan) {
+            const match = String(btn.getAttribute('onclick') || '').match(/addCart\((\d+)/);
+            if (match) existingQtys[match[1]] = qtySpan.textContent;
+        }
+    });
+
+    container.innerHTML = popularProducts.map(function(p) {
+        const imgHtml = p.image
+            ? '<img src="' + escapeHomeHtml(p.image) + '" alt="' + escapeHomeHtml(p.name) + '">'
+            : '<div style="width: 100%; height: 100%; min-height: 150px; background: #eee; display: flex; align-items: center; justify-content: center; color: #888;">No Image</div>';
+
+        const availHtml = (p.stock > 0 && p.is_active)
+            ? '<span class="availability-badge available">● Available</span>'
+            : '<span class="availability-badge unavailable">● Out of Stock</span>';
+
+        const freshHtml = p.is_fresh ? '<span class="badge">Fresh</span>' : '';
+        const favActive = p.is_favorite ? 'active' : '';
+        const favSymbol = p.is_favorite ? '❤️' : '♡';
+        const qtyVal = existingQtys[String(p.id)] || '1';
+        const priceText = p.price_display != null ? p.price_display : p.price;
+
+        return (
+            '<div class="product">' +
+                '<div class="product-image">' +
+                    imgHtml +
+                    availHtml +
+                    freshHtml +
+                    '<button type="button" class="fav-heart-btn ' + favActive + '" ' +
+                        'onclick="toggleHomeFavorite(' + Number(p.id) + ', this, event)" title="Add to Favorites">' +
+                        favSymbol +
+                    '</button>' +
+                '</div>' +
+                '<div class="product-info">' +
+                    '<h3>' + escapeHomeHtml(p.name) + '</h3>' +
+                    '<div class="weight">' + escapeHomeHtml(p.size) + '</div>' +
+                    '<div class="price">₹' + escapeHomeHtml(priceText) + '</div>' +
+                    '<div class="quantity">' +
+                        '<button onclick="changeQty(this,-1)">−</button>' +
+                        '<span>' + escapeHomeHtml(qtyVal) + '</span>' +
+                        '<button onclick="changeQty(this,1)">+</button>' +
+                    '</div>' +
+                    '<button class="add-cart" onclick="addCart(' + Number(p.id) + ', this)">🛒 Add to Cart</button>' +
+                '</div>' +
+            '</div>'
+        );
+    }).join('');
+}
+
+function syncHomeProducts() {
+    const container = document.querySelector('.products');
+    if (!container || homeProductSyncInFlight) return;
+    homeProductSyncInFlight = true;
+
+    fetch('/api/products/', {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    })
+    .then(function(res) {
+        if (!res.ok) throw new Error('Failed to sync home products');
+        return res.json();
+    })
+    .then(function(data) {
+        if (!data || !Array.isArray(data.popular_products)) return;
+        const signature = JSON.stringify(data.popular_products);
+        if (lastHomeProductsSignature === null) {
+            lastHomeProductsSignature = signature;
+            return;
+        }
+        if (signature !== lastHomeProductsSignature) {
+            lastHomeProductsSignature = signature;
+            renderHomePopularProducts(data.popular_products);
+        }
+    })
+    .catch(function(err) {
+        console.error('Home product sync error:', err);
+    })
+    .finally(function() {
+        homeProductSyncInFlight = false;
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    syncHomeProducts();
+    setInterval(function() {
+        if (document.visibilityState === 'visible') {
+            syncHomeProducts();
+        }
+    }, 1500);
+});
+
+if (typeof BroadcastChannel !== 'undefined') {
+    const homeSyncChannel = new BroadcastChannel('dairy_products_sync');
+    homeSyncChannel.onmessage = function(event) {
+        if (event.data && event.data.type === 'products_updated') {
+            syncHomeProducts();
+        }
+    };
+}
+
+window.addEventListener('focus', syncHomeProducts);
+document.addEventListener('visibilitychange', function() {
+    if (document.visibilityState === 'visible') {
+        syncHomeProducts();
+    }
+});

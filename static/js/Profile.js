@@ -203,23 +203,26 @@ function savePersonalInfo(event) {
     });
 }
 
-function getProfileGpsLocation() {
+function getProfileGpsLocation(isAuto = false) {
     const btn = document.getElementById('btnProfileGps');
     const status = document.getElementById('profileGpsStatus');
     const latInput = document.getElementById('profileLatitude');
     const lngInput = document.getElementById('profileLongitude');
+    const hasSavedGps = !!(latInput && latInput.value && lngInput && lngInput.value);
 
     if (!navigator.geolocation) {
-        alert("Geolocation is not supported by your browser.");
+        if (!isAuto) alert("Geolocation is not supported by your browser.");
         return;
     }
 
-    if (btn) btn.innerText = "⏳ Pinning...";
-    if (status) {
-        status.style.display = "block";
-        status.style.color = "#166534";
-        status.style.background = "#dcfce7";
-        status.innerText = "📡 Getting GPS coordinates...";
+    if (!isAuto || !hasSavedGps) {
+        if (btn) btn.innerText = "⏳ Auto-Pinning...";
+        if (status) {
+            status.style.display = "block";
+            status.style.color = "#166534";
+            status.style.background = "#dcfce7";
+            status.innerText = "📡 Automatically detecting GPS coordinates...";
+        }
     }
 
     const onSuccess = (position) => {
@@ -228,11 +231,26 @@ function getProfileGpsLocation() {
         if (latInput) latInput.value = lat;
         if (lngInput) lngInput.value = lng;
 
-        if (btn) btn.innerText = "✓ Location Pinned";
+        if (btn) btn.innerText = "✓ Location Auto-Pinned";
         if (status) {
-            status.innerText = `✓ GPS Location Set (${lat.toFixed(4)}, ${lng.toFixed(4)}). Click 'Save Address' below to save!`;
+            status.style.display = "block";
+            status.style.color = "#15803d";
+            status.style.background = "#dcfce7";
+            status.innerText = `✓ Active GPS Auto-Pinned (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
         }
-        
+
+        // Auto-save GPS coordinates to profile
+        try {
+            const formData = new FormData();
+            formData.append('latitude', lat);
+            formData.append('longitude', lng);
+            fetch('/profile/update/', {
+                method: 'POST',
+                headers: { 'X-CSRFToken': getCSRFToken() },
+                body: formData
+            }).catch(() => {});
+        } catch (e) {}
+
         // Reverse geocode to suggest street address if empty
         try {
             fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`)
@@ -253,8 +271,9 @@ function getProfileGpsLocation() {
             navigator.geolocation.getCurrentPosition(
                 onSuccess,
                 () => {
+                    if (isAuto && hasSavedGps) return;
                     if (btn) btn.innerText = "📍 Pin GPS Location";
-                    if (status) {
+                    if (status && !isAuto) {
                         status.style.color = "#b91c1c";
                         status.style.background = "#fee2e2";
                         status.innerText = "⚠️ Could not get GPS location. Please check browser permissions.";
@@ -266,6 +285,14 @@ function getProfileGpsLocation() {
         { enableHighAccuracy: true, timeout: 7000 }
     );
 }
+
+document.addEventListener('DOMContentLoaded', function () {
+    const latInput = document.getElementById('profileLatitude');
+    const lngInput = document.getElementById('profileLongitude');
+    if (latInput && lngInput && (!latInput.value || !lngInput.value)) {
+        getProfileGpsLocation(true);
+    }
+});
 
 function saveAddress(event) {
     event.preventDefault();

@@ -100,6 +100,10 @@ function showPage(pageId, button) {
     } else {
         window.location.hash = pageId;
     }
+
+    if ((pageId === "products" || pageId === "dashboard") && typeof syncProductsFromServer === "function") {
+        syncProductsFromServer();
+    }
 }
 
 document.addEventListener("DOMContentLoaded", function () {
@@ -180,6 +184,38 @@ function showToast(message, type) {
 
 var isEditMode = false;
 
+/* ================= AUTO-UPDATE AVAILABILITY FROM STOCK ================= */
+
+/**
+ * When admin types stock quantity in the Add/Edit Product form,
+ * automatically set Availability dropdown:
+ *   stock = 0  → Unavailable (and lock the dropdown)
+ *   stock > 0  → Available   (and unlock the dropdown)
+ */
+function autoUpdateAvailability(stockValue) {
+    const statusSelect = document.getElementById("productStatus");
+    if (!statusSelect) return;
+
+    const qty = parseInt(stockValue, 10);
+
+    if (isNaN(qty) || qty <= 0) {
+        // Stock 0 or empty → force Unavailable
+        statusSelect.value = "Unavailable";
+        statusSelect.disabled = true;
+        statusSelect.style.background = "#fee2e2";
+        statusSelect.style.color = "#dc2626";
+        statusSelect.title = "Stock is 0 — product will be marked Unavailable automatically";
+    } else {
+        // Stock > 0 → set Available and allow manual override
+        statusSelect.value = "Available";
+        statusSelect.disabled = false;
+        statusSelect.style.background = "";
+        statusSelect.style.color = "";
+        statusSelect.title = "";
+    }
+}
+
+
 function openAddProduct() {
 
     const modal = document.getElementById("productModal");
@@ -195,6 +231,15 @@ function openAddProduct() {
     document.getElementById("addProductForm").reset();
     const qtyInput = document.getElementById("productQuantityLabel");
     if (qtyInput) qtyInput.value = "";
+    // Reset availability dropdown state
+    const statusSelect = document.getElementById("productStatus");
+    if (statusSelect) {
+        statusSelect.value = "Available";
+        statusSelect.disabled = false;
+        statusSelect.style.background = "";
+        statusSelect.style.color = "";
+        statusSelect.title = "";
+    }
 }
 
 
@@ -329,6 +374,8 @@ document
 
                 document.getElementById("addProductForm").reset();
                 closeAddProduct();
+                syncProductsFromServer(true);
+                notifyProductsChanged();
             })
             .catch(function (err) {
                 console.error("Error:", err);
@@ -374,6 +421,8 @@ function toggleProductAvailability(button) {
             }
 
             showToast(data.message || "Product availability updated!");
+            syncProductsFromServer(true);
+            notifyProductsChanged();
         })
         .catch(function (err) {
             button.disabled = false;
@@ -424,6 +473,8 @@ function deleteProduct(button) {
             }
 
             showToast("Product deleted successfully!");
+            syncProductsFromServer(true);
+            notifyProductsChanged();
         })
         .catch(function (err) {
             console.error("Error:", err);
@@ -462,6 +513,8 @@ function editProduct(button) {
     document.getElementById("productPrice").value = price;
     document.getElementById("productStock").value = stock;
     document.getElementById("productStatus").value = (statusText.includes("Available") || statusText.includes("Active")) ? "Available" : "Unavailable";
+    // Sync availability dropdown with the loaded stock value
+    autoUpdateAvailability(stock);
 
     // Set category dropdown
     const categorySelect = document.getElementById("productCategory");
@@ -850,15 +903,13 @@ function editCustomer(button) {
     const customerId = row.getAttribute("data-customer-id");
 
     const name = row.cells[0].innerText.trim();
-    const email = row.cells[1].innerText.trim();
-    const phone = row.cells[2].innerText.trim() === "—" ? "" : row.cells[2].innerText.trim();
+    const phone = row.cells[1].innerText.trim() === "—" ? "" : row.cells[1].innerText.trim();
 
-    const roleSelectInTable = row.cells[6] ? row.cells[6].querySelector("select") : null;
+    const roleSelectInTable = row.cells[5] ? row.cells[5].querySelector("select") : null;
     const roleText = roleSelectInTable ? roleSelectInTable.value : "Customer";
 
     document.getElementById("editCustomerId").value = customerId;
     document.getElementById("customerEditName").value = name;
-    document.getElementById("customerEditEmail").value = email;
     document.getElementById("customerEditPhone").value = phone;
 
     const roleSelect = document.getElementById("customerEditRole");
@@ -887,7 +938,6 @@ if (editCustomerForm) {
         event.preventDefault();
         const customerId = document.getElementById("editCustomerId").value;
         const name = document.getElementById("customerEditName").value.trim();
-        const email = document.getElementById("customerEditEmail").value.trim();
         const phone = document.getElementById("customerEditPhone").value.trim();
         const role = document.getElementById("customerEditRole") ? document.getElementById("customerEditRole").value : "Customer";
 
@@ -897,7 +947,7 @@ if (editCustomerForm) {
                 "X-CSRFToken": getCSRFToken(),
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({ name: name, email: email, phone: phone, role: role })
+            body: JSON.stringify({ name: name, phone: phone, role: role })
         })
             .then(function (response) { return response.json(); })
             .then(function (data) {
@@ -909,10 +959,9 @@ if (editCustomerForm) {
                 rows.forEach(function(row) {
                     const c = data.customer;
                     if (row.cells[0]) row.cells[0].innerHTML = "<strong>" + c.name + "</strong>";
-                    if (row.cells[1]) row.cells[1].textContent = c.email;
-                    if (row.cells[2]) row.cells[2].textContent = c.phone || "—";
+                    if (row.cells[1]) row.cells[1].textContent = c.phone || "—";
 
-                    const roleSelect = row.cells[6] ? row.cells[6].querySelector("select") : null;
+                    const roleSelect = row.cells[5] ? row.cells[5].querySelector("select") : null;
                     if (roleSelect) {
                         roleSelect.value = c.role;
                         if (c.is_staff || c.role === "Admin") {
@@ -1011,7 +1060,7 @@ function toggleCustomerStatus(button) {
                 showToast(data.error, "error");
                 return;
             }
-            const statusCell = row.cells[7];
+            const statusCell = row.cells[6];
             const statusClass = data.is_active ? "active-status" : "inactive-status";
             const statusText = data.is_active ? "Active" : "Inactive";
             statusCell.innerHTML = '<span class="' + statusClass + '">' + statusText + '</span>';
@@ -1032,6 +1081,11 @@ function deleteCustomer(button) {
     const row = button.closest("tr");
     const customerId = row.getAttribute("data-customer-id");
     const customerName = row.cells[0].innerText.trim();
+
+    if (row.getAttribute("data-protected") === "true") {
+        showToast("Primary admin Aditya Khamkar cannot be deleted.", "error");
+        return;
+    }
 
     const confirmDelete = confirm("Are you sure you want to delete customer '" + customerName + "'?");
     if (!confirmDelete) return;
@@ -1632,7 +1686,7 @@ function toggleDeliveryBoyStatus(button) {
             }
 
             row.setAttribute("data-active", data.is_active ? "true" : "false");
-            const statusCell = row.cells[7];
+            const statusCell = row.cells[6];
             if (statusCell) {
                 const statusClass = data.is_active ? "active-status" : "inactive-status";
                 const statusText = data.is_active ? "Active" : "Inactive";
@@ -1780,3 +1834,142 @@ if (salesModalEl) {
         if (event.target === this) { closeDeliveryBoySalesModal(); }
     });
 }
+
+
+/* ================= REAL-TIME PRODUCT SYNC ACROSS ADMINS ================= */
+
+let lastProductsSignature = null;
+let productSyncInFlight = false;
+const productSyncChannel = (typeof BroadcastChannel !== "undefined") ? new BroadcastChannel("dairy_products_sync") : null;
+
+function notifyProductsChanged() {
+    if (productSyncChannel) {
+        productSyncChannel.postMessage({ type: "products_updated", ts: Date.now() });
+    }
+}
+
+if (productSyncChannel) {
+    productSyncChannel.onmessage = function (event) {
+        if (event.data && event.data.type === "products_updated") {
+            syncProductsFromServer(true);
+        }
+    };
+}
+
+function escapeHtml(str) {
+    return String(str == null ? "" : str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function buildProductRowHTML(p) {
+    const statusClass = p.is_active ? "btn-available" : "btn-unavailable";
+    const statusText = p.is_active ? "● Available" : "● Unavailable";
+    const imgHTML = p.image
+        ? '<img src="' + escapeHtml(p.image) + '" alt="' + escapeHtml(p.name) + '" style="width:40px;height:40px;object-fit:cover;border-radius:8px;">'
+        : "📦";
+    const qtySubtext = p.quantity_label
+        ? '<div style="font-size: 12px; color: #078046; font-weight: 500;">' + escapeHtml(p.quantity_label) + '</div>'
+        : "";
+
+    return (
+        '<td><div class="product-image">' + imgHTML + '</div></td>' +
+        '<td><strong>' + escapeHtml(p.name) + '</strong>' + qtySubtext + '</td>' +
+        '<td>' + escapeHtml(p.category) + '</td>' +
+        '<td>₹' + escapeHtml(p.price) + '</td>' +
+        '<td>' + escapeHtml(p.stock) + '</td>' +
+        '<td><button type="button" class="status-toggle-btn ' + statusClass + '" onclick="toggleProductAvailability(this)" title="Click to change Availability">' + statusText + '</button></td>' +
+        '<td>' +
+        '<button class="edit-btn" onclick="editProduct(this)">✎ Edit</button>' +
+        '<button class="delete-btn" onclick="deleteProduct(this)">🗑 Delete</button>' +
+        '</td>'
+    );
+}
+
+function renderSyncedProducts(products) {
+    const table = document.getElementById("productTable");
+    if (!table) return;
+
+    if (!products || products.length === 0) {
+        table.innerHTML =
+            '<tr><td colspan="7" style="text-align:center;padding:2rem;color:#888;">' +
+            'No products found. Add your first product!</td></tr>';
+    } else {
+        table.innerHTML = products.map(function (p) {
+            return '<tr data-product-id="' + escapeHtml(p.id) + '" data-quantity-label="' + escapeHtml(p.quantity_label || "") + '">' +
+                buildProductRowHTML(p) +
+                '</tr>';
+        }).join("");
+    }
+
+    const productCount = document.getElementById("totalProducts");
+    if (productCount) {
+        productCount.textContent = products ? products.length : 0;
+    }
+
+    // Re-apply active product search filter if any
+    const searchInput = document.getElementById("productSearch");
+    if (searchInput && searchInput.value.trim() !== "") {
+        const search = searchInput.value.toLowerCase();
+        table.querySelectorAll("tr").forEach(function (row) {
+            const text = row.innerText.toLowerCase();
+            row.style.display = text.includes(search) ? "" : "none";
+        });
+    }
+}
+
+function syncProductsFromServer(forceUpdate) {
+    const table = document.getElementById("productTable");
+    if (!table) return;
+    if (productSyncInFlight) return;
+
+    productSyncInFlight = true;
+    fetch("/admin/api/products/", {
+        method: "GET",
+        cache: "no-store",
+        headers: {
+            "X-Requested-With": "XMLHttpRequest"
+        }
+    })
+        .then(function (response) {
+            if (!response.ok) throw new Error("Failed to sync products");
+            return response.json();
+        })
+        .then(function (data) {
+            if (!data || !Array.isArray(data.products)) return;
+            const signature = JSON.stringify(data.products);
+            if (forceUpdate || signature !== lastProductsSignature) {
+                lastProductsSignature = signature;
+                renderSyncedProducts(data.products);
+            }
+        })
+        .catch(function (err) {
+            console.error("Product sync error:", err);
+        })
+        .finally(function () {
+            productSyncInFlight = false;
+        });
+}
+
+document.addEventListener("DOMContentLoaded", function () {
+    // Capture initial state and start polling so changes by another admin appear automatically
+    syncProductsFromServer(false);
+    setInterval(function () {
+        if (document.visibilityState === "visible") {
+            syncProductsFromServer(false);
+        }
+    }, 1500);
+});
+
+window.addEventListener("focus", function () {
+    syncProductsFromServer(false);
+});
+
+document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") {
+        syncProductsFromServer(false);
+    }
+});

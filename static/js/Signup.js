@@ -133,13 +133,83 @@ passwordInput.addEventListener("input", function () {
 const mobileInput =
     document.getElementById("mobile");
 
+const otpInput =
+    document.getElementById("otp");
+
+const sendSignupOtpBtn =
+    document.getElementById("sendSignupOtpBtn");
+
+const signupOtpStatus =
+    document.getElementById("signupOtpStatus");
+
+function getSignupCSRFToken() {
+    const input = document.querySelector('[name=csrfmiddlewaretoken]');
+    if (input) return input.value;
+    const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+}
+
+function showSignupOtpStatus(msg, isError) {
+    if (!signupOtpStatus) return;
+    signupOtpStatus.style.display = "block";
+    signupOtpStatus.style.background = isError ? "#fee2e2" : "#dcfce7";
+    signupOtpStatus.style.color = isError ? "#b91c1c" : "#166534";
+    signupOtpStatus.textContent = msg;
+}
 
 mobileInput.addEventListener("input", function () {
 
     this.value =
-        this.value.replace(/\D/g, "");
+        this.value.replace(/\D/g, "").slice(0, 10);
 
 });
+
+if (otpInput) {
+    otpInput.addEventListener("input", function () {
+        this.value = this.value.replace(/\D/g, "").slice(0, 6);
+    });
+}
+
+if (sendSignupOtpBtn) {
+    sendSignupOtpBtn.addEventListener("click", function () {
+        const mobile = mobileInput.value.trim();
+        if (!/^[0-9]{10}$/.test(mobile)) {
+            showSignupOtpStatus("Please enter a valid 10-digit mobile number first.", true);
+            return;
+        }
+
+        sendSignupOtpBtn.disabled = true;
+        sendSignupOtpBtn.textContent = "Sending...";
+
+        fetch("/auth/send-otp/", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": getSignupCSRFToken()
+            },
+            body: JSON.stringify({ mobile: mobile, purpose: "register" })
+        })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+            sendSignupOtpBtn.disabled = false;
+            sendSignupOtpBtn.textContent = "Resend OTP";
+
+            if (data.error) {
+                showSignupOtpStatus(data.error, true);
+                return;
+            }
+
+            const demoSuffix = data.demo_otp ? " (OTP: " + data.demo_otp + ")" : "";
+            showSignupOtpStatus((data.message || "OTP sent!") + demoSuffix, false);
+            if (otpInput) otpInput.focus();
+        })
+        .catch(function () {
+            sendSignupOtpBtn.disabled = false;
+            sendSignupOtpBtn.textContent = "Send OTP";
+            showSignupOtpStatus("Failed to send OTP. Please try again.", true);
+        });
+    });
+}
 
 
 /* =========================================================
@@ -151,6 +221,21 @@ const signupForm =
 
 
 signupForm.addEventListener("submit", function (event) {
+
+    const mobile = mobileInput.value.trim();
+    const otp = otpInput ? otpInput.value.trim() : "";
+
+    if (!/^[0-9]{10}$/.test(mobile)) {
+        event.preventDefault();
+        alert("Please enter a valid 10-digit mobile number.");
+        return;
+    }
+
+    if (!/^[0-9]{6}$/.test(otp)) {
+        event.preventDefault();
+        alert("Please enter the 6-digit OTP sent to your mobile number.");
+        return;
+    }
 
     const password =
         passwordInput.value;

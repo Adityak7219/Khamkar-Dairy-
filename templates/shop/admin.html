@@ -216,6 +216,7 @@
 
                 <div class="header-right">
 
+                    {% if request.user.email|lower == "khamkaraditya65@gmail.com" %}
                     <a href="{% url 'delivery_dashboard' %}" target="_blank" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; background:#0284c7; color:white; padding:7px 14px; border-radius:20px; font-weight:bold; font-size:13px; box-shadow:0 2px 6px rgba(2,132,199,0.25);">
                         <span>🛵</span>
                         <span>Delivery App</span>
@@ -225,6 +226,7 @@
                         <span>📋</span>
                         <span>Day Run Sheet</span>
                     </a>
+                    {% endif %}
 
                     <button class="notification-btn" onclick="showNotification()">
                         🔔
@@ -737,7 +739,6 @@
                             <thead>
                                 <tr>
                                     <th>Name</th>
-                                    <th>Email</th>
                                     <th>Phone</th>
                                     <th>Joined</th>
                                     <th>Orders</th>
@@ -749,14 +750,16 @@
                             </thead>
                             <tbody id="customerTable">
                                 {% for customer in customers %}
-                                <tr data-customer-id="{{ customer.id }}">
+                                <tr data-customer-id="{{ customer.id }}"{% if customer.email|lower == "khamkaraditya65@gmail.com" %} data-protected="true"{% endif %}>
                                     <td><strong>{{ customer.get_full_name|default:customer.username }}</strong></td>
-                                    <td>{{ customer.email }}</td>
                                     <td>{{ customer.profile.phone|default:"—" }}</td>
                                     <td>{{ customer.date_joined|date:"d M Y" }}</td>
                                     <td>{{ customer.order_count }}</td>
                                     <td>₹{{ customer.total_spent|default:"0" }}</td>
                                     <td>
+                                        {% if customer.email|lower == "khamkaraditya65@gmail.com" %}
+                                        <span style="display:inline-block;padding:5px 10px;border-radius:6px;font-weight:600;font-size:0.85rem;background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc;">🛡️ Admin (Protected)</span>
+                                        {% else %}
                                         <select class="role-select" onchange="changeCustomerRole(this)"
                                             style="padding:5px 10px;border-radius:6px;font-weight:600;font-size:0.85rem;cursor:pointer;outline:none;{% if customer.is_staff %}background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc;{% elif customer.profile.role == 'delivery_boy' %}background:#fef3c7;color:#92400e;border:1px solid #fcd34d;{% else %}background:#f3f4f6;color:#374151;border:1px solid #d1d5db;{% endif %}">
                                             <option value="Customer" {% if not customer.is_staff and customer.profile.role != "delivery_boy" %}selected{% endif %}>
@@ -766,6 +769,7 @@
                                             <option value="Admin" {% if customer.is_staff %}selected{% endif %}>🛡️
                                                 Admin</option>
                                         </select>
+                                        {% endif %}
                                     </td>
                                     <td>
                                         {% if customer.is_active %}
@@ -776,11 +780,15 @@
                                     </td>
                                     <td>
                                         <button class="edit-btn" onclick="editCustomer(this)">✏️ Edit</button>
+                                        {% if customer.email|lower == "khamkaraditya65@gmail.com" %}
+                                        <span style="display:inline-block;padding:6px 10px;border-radius:6px;background:#dcfce7;color:#166534;font-size:0.8rem;font-weight:600;">🔒 Protected</span>
+                                        {% else %}
                                         <button class="edit-btn" style="background:#4b5563;"
                                             onclick="toggleCustomerStatus(this)">
                                             {% if customer.is_active %}⛔ Deactivate{% else %}✅ Activate{% endif %}
                                         </button>
                                         <button class="delete-btn" onclick="deleteCustomer(this)">🗑 Delete</button>
+                                        {% endif %}
                                     </td>
                                 </tr>
                                 {% empty %}
@@ -1808,9 +1816,9 @@
 
                     <div class="form-group">
 
-                        <label>Stock</label>
+                        <label>Stock Quantity <span style="color:#ef4444; font-size:12px;">*(0 = Unavailable)</span></label>
 
-                        <input type="number" id="productStock" placeholder="Enter stock" required>
+                        <input type="number" id="productStock" placeholder="Enter stock quantity" min="0" required oninput="autoUpdateAvailability(this.value)">
 
                     </div>
 
@@ -1930,11 +1938,6 @@
                 <div class="form-group">
                     <label>Customer Name</label>
                     <input type="text" id="customerEditName" placeholder="Full name" required>
-                </div>
-
-                <div class="form-group">
-                    <label>Email Address</label>
-                    <input type="email" id="customerEditEmail" placeholder="Email" required>
                 </div>
 
                 <div class="form-group">
@@ -2170,7 +2173,7 @@
         </div>
     </div>
 
-    <script src="{% static 'js/admin.js' %}"></script>
+    <script src="{% static 'js/admin.js' %}?v=20261204"></script>
     <script>
         function setReportPreset(preset) {
             document.getElementById('reportDatePresetInput').value = preset;

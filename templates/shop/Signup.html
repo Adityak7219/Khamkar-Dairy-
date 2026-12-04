@@ -307,30 +307,41 @@
 
 
 
-                <!-- EMAIL -->
+                <!-- MOBILE OTP VERIFICATION (NO EMAIL REQUIRED) -->
 
                 <div class="form-group">
 
-                    <label for="email">
-                        Email Address
+                    <label for="otp">
+                        Mobile OTP Verification
                     </label>
 
-                    <div class="input-wrapper">
+                    <div class="input-wrapper" style="display:flex; gap:8px; align-items:center;">
 
                         <span class="input-icon">
-                            ✉
+                            🔑
                         </span>
 
                         <input
-                            type="email"
-                            id="email"
-                            name="email"
-                            placeholder="Enter your email address"
-                            autocomplete="email"
+                            type="text"
+                            id="otp"
+                            name="otp"
+                            placeholder="Enter 6-digit OTP"
+                            maxlength="6"
+                            inputmode="numeric"
+                            autocomplete="one-time-code"
                             required
                         >
 
+                        <button
+                            type="button"
+                            id="sendSignupOtpBtn"
+                            style="flex-shrink:0; padding:10px 14px; background:#078d4d; color:#fff; border:none; border-radius:8px; font-size:13px; font-weight:700; cursor:pointer;">
+                            Send OTP
+                        </button>
+
                     </div>
+
+                    <div id="signupOtpStatus" style="display:none; margin-top:8px; padding:8px 12px; border-radius:8px; font-size:12.5px; font-weight:600;"></div>
 
                 </div>
 
@@ -589,7 +600,7 @@
 </div>
 
 
-<script src="{% static 'js/Signup.js' %}"></script>
+<script src="{% static 'js/Signup.js' %}?v=20261204"></script>
 
 </body>
 

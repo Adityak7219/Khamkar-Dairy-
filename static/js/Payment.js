@@ -430,59 +430,81 @@ function makePayment() {
         },
         body: JSON.stringify(payload)
     })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) {
-            window.location.href = data.redirect_url;
-        } else {
-            showPaymentError(data.error || "Failed to process payment. Please verify your details.");
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                window.location.href = data.redirect_url;
+            } else {
+                showPaymentError(data.error || "Failed to process payment. Please verify your details.");
+                if (orderButton) {
+                    orderButton.disabled = false;
+                    orderButton.style.opacity = "1";
+                    orderButton.innerHTML = originalText;
+                }
+            }
+        })
+        .catch(err => {
+            showPaymentError("Network error. Please check your connection and try again.");
             if (orderButton) {
                 orderButton.disabled = false;
                 orderButton.style.opacity = "1";
                 orderButton.innerHTML = originalText;
             }
-        }
-    })
-    .catch(err => {
-        showPaymentError("Network error. Please check your connection and try again.");
-        if (orderButton) {
-            orderButton.disabled = false;
-            orderButton.style.opacity = "1";
-            orderButton.innerHTML = originalText;
-        }
-    });
+        });
 }
 
-function getLiveGpsLocation() {
+function getLiveGpsLocation(isAuto = false) {
     const statusText = document.getElementById('gpsStatusText');
     const btn = document.getElementById('btnDetectGps');
+    const latInput = document.getElementById('userLatitude');
+    const lngInput = document.getElementById('userLongitude');
+    const hasSavedGps = !!(latInput && latInput.value && lngInput && lngInput.value);
+
     if (!navigator.geolocation) {
-        alert('Geolocation is not supported by your browser.');
+        if (!isAuto) alert('Geolocation is not supported by your browser.');
         return;
     }
-    if (btn) btn.innerHTML = '<span>⏳</span> Pinning Location...';
-    if (statusText) {
-        statusText.style.display = 'block';
-        statusText.style.color = '#166534';
-        statusText.style.background = '#dcfce7';
-        statusText.innerText = '📡 Connecting to GPS satellites & network location...';
+    if (!isAuto || !hasSavedGps) {
+        if (btn) btn.innerHTML = '<span>⏳</span> Auto-Pinning...';
+        if (statusText) {
+            statusText.style.display = 'block';
+            statusText.style.color = '#166534';
+            statusText.style.background = '#dcfce7';
+            statusText.innerText = '📡 Automatically detecting your delivery location...';
+        }
     }
 
     const onLocationSuccess = (position) => {
         const lat = position.coords.latitude;
         const lng = position.coords.longitude;
-        const latInput = document.getElementById('userLatitude');
-        const lngInput = document.getElementById('userLongitude');
         if (latInput) latInput.value = lat;
         if (lngInput) lngInput.value = lng;
 
         if (btn) {
             btn.style.background = '#059669';
-            btn.innerHTML = '<span>✓</span> Location Pinned';
+            btn.innerHTML = '<span>✓</span> Location Auto-Pinned';
         }
         if (statusText) {
-            statusText.innerText = `✓ Exact GPS Location Pinned (${lat.toFixed(5)}, ${lng.toFixed(5)}) - Delivery boy will get turn-by-turn navigation straight to your doorstep!`;
+            statusText.style.display = 'block';
+            statusText.style.color = '#166534';
+            statusText.style.background = '#dcfce7';
+            statusText.innerText = `✓ Exact GPS Location Auto-Pinned (${lat.toFixed(5)}, ${lng.toFixed(5)}) - Delivery partner will get turn-by-turn navigation straight to your doorstep!`;
         }
+
+        // Silently persist detected coordinates to user profile so they are always saved
+        try {
+            const csrfToken = getCookie('csrftoken');
+            if (csrfToken) {
+                const formData = new FormData();
+                formData.append('latitude', lat);
+                formData.append('longitude', lng);
+                fetch('/profile/update/', {
+                    method: 'POST',
+                    headers: { 'X-CSRFToken': csrfToken },
+                    body: formData
+                }).catch(() => { });
+            }
+        } catch (e) { }
 
         // Reverse Geocode via OpenStreetMap to suggest/verify address
         try {
@@ -496,12 +518,12 @@ function getLiveGpsLocation() {
                         }
                         if (statusText) {
                             const shortLoc = data.address?.suburb || data.address?.neighbourhood || data.address?.road || data.address?.city || 'Sangli';
-                            statusText.innerText = `✓ GPS Pinned at: ${shortLoc} (${lat.toFixed(4)}, ${lng.toFixed(4)}) - Delivery partner gets exact navigation!`;
+                            statusText.innerText = `✓ GPS Auto-Pinned at: ${shortLoc} (${lat.toFixed(4)}, ${lng.toFixed(4)}) - Delivery partner gets exact navigation!`;
                         }
                     }
                 })
-                .catch(() => {});
-        } catch (e) {}
+                .catch(() => { });
+        } catch (e) { }
     };
 
     const tryStandardAccuracy = () => {
@@ -509,11 +531,19 @@ function getLiveGpsLocation() {
             onLocationSuccess,
             (error) => {
                 console.warn('Standard geolocation failed:', error);
+                if (isAuto && hasSavedGps) return;
                 if (btn) btn.innerHTML = '<span>📍</span> Pin My Live Location';
                 if (statusText) {
-                    statusText.style.color = '#b91c1c';
-                    statusText.style.background = '#fee2e2';
-                    statusText.innerText = '⚠️ Could not detect GPS. Please ensure Location Permissions are allowed in browser settings, or enter your complete address above.';
+                    statusText.style.display = 'block';
+                    if (isAuto) {
+                        statusText.style.color = '#92400e';
+                        statusText.style.background = '#fef3c7';
+                        statusText.innerText = '📍 Allow browser location access for automatic GPS pinning, or enter your complete address above.';
+                    } else {
+                        statusText.style.color = '#b91c1c';
+                        statusText.style.background = '#fee2e2';
+                        statusText.innerText = '⚠️ Could not detect GPS. Please ensure Location Permissions are allowed in browser settings, or enter your complete address above.';
+                    }
                 }
             },
             { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
@@ -530,3 +560,7 @@ function getLiveGpsLocation() {
         { enableHighAccuracy: true, timeout: 7000 }
     );
 }
+
+document.addEventListener('DOMContentLoaded', function () {
+    getLiveGpsLocation(true);
+});

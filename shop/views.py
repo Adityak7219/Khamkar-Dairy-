@@ -21,23 +21,44 @@ def splash(request):
     return render(request, 'shop/splash.html')
 
 
-def home(request):
-    categories = Category.objects.all()[:7]
-    
-    # Specific popular products requested: Buffalo milk, Cow milk, Curd, Paneer
+def _get_popular_products():
+    """Return up to 4 popular products for the home page."""
     keywords = ["Buffalo Milk", "Cow Milk", "Curd", "Paneer"]
     popular_products = []
     selected_ids = []
-    
+
     for kw in keywords:
         prod = Product.objects.filter(name__icontains=kw).exclude(id__in=selected_ids).first()
         if prod:
             popular_products.append(prod)
             selected_ids.append(prod.id)
-            
+
     if len(popular_products) < 4:
         remaining = Product.objects.all().exclude(id__in=selected_ids)[:4 - len(popular_products)]
         popular_products.extend(list(remaining))
+
+    return popular_products
+
+
+def _serialize_customer_product(p, user_favorite_ids):
+    return {
+        "id": p.id,
+        "category": p.category.name if p.category else "Other",
+        "name": p.name,
+        "size": p.quantity_label,
+        "price": float(p.price),
+        "price_display": str(p.price),
+        "image": p.image.url if p.image else "",
+        "is_fresh": p.is_fresh,
+        "stock": p.stock,
+        "is_active": p.is_active,
+        "is_favorite": p.id in user_favorite_ids,
+    }
+
+
+def home(request):
+    categories = Category.objects.all()[:7]
+    popular_products = _get_popular_products()
 
     cart_count = 0
     user_favorite_ids = set()
@@ -87,6 +108,23 @@ def shop_product(request):
         "cart_count": cart_count,
     }
     return render(request, "shop/Shop Product.html", context)
+
+
+@require_http_methods(["GET"])
+def api_public_products(request):
+    """Return latest products and popular products for customer pages."""
+    products = Product.objects.all().select_related("category")
+    user_favorite_ids = set()
+    if hasattr(request, "user") and request.user.is_authenticated:
+        user_favorite_ids = set(Favorite.objects.filter(user=request.user).values_list("product_id", flat=True))
+
+    product_list = [_serialize_customer_product(p, user_favorite_ids) for p in products]
+    popular_list = [_serialize_customer_product(p, user_favorite_ids) for p in _get_popular_products()]
+
+    return JsonResponse({
+        "products": product_list,
+        "popular_products": popular_list,
+    })
 
 
 from .models import Profile, Product, Category, Order, OrderItem, CartItem
@@ -903,71 +941,265 @@ def contact(request):
 #  LOGIN
 # ============================================================
 
+def _find_user_by_mobile(mobile):
+    """Find a User by their 10-digit mobile number."""
+    norm = _normalize_phone(mobile)
+    if len(norm) != 10:
+        return None
+    profile = Profile.objects.filter(phone=norm).select_related("user").first()
+    if not profile:
+        profile = Profile.objects.filter(phone__endswith=norm).select_related("user").first()
+    if profile:
+        return profile.user
+    return User.objects.filter(username=norm).first()
+
+
+def _send_sms_otp(mobile, otp):
+    """Send 6-digit OTP via Fast2SMS / Twilio if configured, else log to console for local dev."""
+    import os
+    import urllib.request
+    import urllib.parse
+
+    fast2sms_key = os.environ.get("FAST2SMS_API_KEY", "").strip()
+    if fast2sms_key:
+        try:
+            payload = urllib.parse.urlencode({
+                "variables_values": str(otp),
+                "route": "otp",
+                "numbers": mobile,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://www.fast2sms.com/dev/bulkV2",
+                data=payload,
+                headers={
+                    "authorization": fast2sms_key,
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                if resp.status == 200:
+                    return True, True
+        except Exception as e:
+            print(f"[OTP SMS Error - Fast2SMS]: {e}")
+
+    print(f"[Khamkar Dairy OTP] Mobile: {mobile} -> OTP: {otp}")
+    return True, False
+
+
+def _verify_session_otp(request, mobile, otp_input, purpose):
+    """Verify 6-digit OTP stored in session."""
+    import secrets
+    import time
+
+    record = request.session.get("auth_otp")
+    if not record:
+        return False, "Please request an OTP first."
+
+    if record.get("purpose") != purpose or record.get("mobile") != mobile:
+        return False, "Mobile number does not match the OTP request. Please resend OTP."
+
+    if time.time() > record.get("expires_at", 0):
+        request.session.pop("auth_otp", None)
+        return False, "OTP has expired. Please request a new OTP."
+
+    attempts = record.get("attempts", 0)
+    if attempts >= 5:
+        request.session.pop("auth_otp", None)
+        return False, "Too many invalid OTP attempts. Please request a new OTP."
+
+    if not secrets.compare_digest(str(otp_input).strip(), str(record.get("otp", ""))):
+        record["attempts"] = attempts + 1
+        request.session["auth_otp"] = record
+        request.session.modified = True
+        return False, "Invalid OTP. Please enter the correct 6-digit OTP."
+
+    request.session.pop("auth_otp", None)
+    return True, ""
+
+
+@require_http_methods(["POST"])
+def send_auth_otp(request):
+    """Generate and send a 6-digit OTP to the user's mobile number for login or signup."""
+    import secrets
+    import time
+
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, TypeError):
+        data = request.POST
+
+    raw_mobile = str(data.get("mobile", "")).strip()
+    purpose = str(data.get("purpose", "login")).strip().lower()
+    mobile = _normalize_phone(raw_mobile)
+
+    if len(mobile) != 10 or not mobile.isdigit():
+        return JsonResponse({"error": "Please enter a valid 10-digit mobile number."}, status=400)
+
+    if purpose not in ("login", "register"):
+        return JsonResponse({"error": "Invalid OTP purpose."}, status=400)
+
+    existing_user = _find_user_by_mobile(mobile)
+    if purpose == "login" and not existing_user:
+        return JsonResponse({"error": "No account found with this mobile number. Please sign up first."}, status=404)
+    if purpose == "register" and existing_user:
+        return JsonResponse({"error": "An account with this mobile number already exists. Please login."}, status=400)
+
+    otp = f"{secrets.randbelow(900000) + 100000}"
+    request.session["auth_otp"] = {
+        "mobile": mobile,
+        "otp": otp,
+        "purpose": purpose,
+        "expires_at": time.time() + 300,
+        "attempts": 0,
+    }
+    request.session.modified = True
+
+    _, is_live_sms = _send_sms_otp(mobile, otp)
+
+    resp = {
+        "success": True,
+        "message": f"OTP sent to +91 {mobile}.",
+    }
+    if not is_live_sms:
+        resp["demo_otp"] = otp
+    return JsonResponse(resp)
+
+
 @require_http_methods(["GET", "POST"])
 def login_view(request):
     """
-    Authenticate using email or mobile number + password.
+    Authenticate using 10-digit mobile number + OTP only.
     """
     if request.user.is_authenticated:
         return redirect("home")
 
     if request.method == "POST":
-        email_or_mobile = request.POST.get("email", "").strip()
-        password = request.POST.get("password", "")
+        raw_mobile = request.POST.get("mobile", "").strip()
+        otp_input = request.POST.get("otp", "").strip()
+        mobile = _normalize_phone(raw_mobile)
 
-        if not email_or_mobile or not password:
-            messages.error(request, "Please fill in all fields.")
+        if len(mobile) != 10:
+            messages.error(request, "Please enter a valid 10-digit mobile number.")
             return render(request, "shop/login.html")
 
-        # --- Resolve the User object ---
-        user_obj = None
-
-        # 1. Try email lookup
-        user_obj = User.objects.filter(email__iexact=email_or_mobile).first()
-
-        # 2. Try username lookup
-        if user_obj is None:
-            user_obj = User.objects.filter(username__iexact=email_or_mobile).first()
-
-        # 3. Try mobile lookup (stored on Profile.phone)
-        if user_obj is None:
-            profile = Profile.objects.filter(phone=email_or_mobile).first()
-            if profile:
-                user_obj = profile.user
-
-        if user_obj is None:
-            messages.error(
-                request,
-                "No account found with that email, username, or mobile number.",
-            )
+        if not otp_input:
+            messages.error(request, "Please enter the 6-digit OTP sent to your mobile.")
             return render(request, "shop/login.html")
 
-        # --- Authenticate with the resolved username ---
-        user = authenticate(
-            request,
-            username=user_obj.username,
-            password=password,
-        )
-
-        if user is not None:
-            login(request, user)
-            messages.success(request, f"Welcome back, {user.first_name or user.username}!")
-
-            next_url = request.GET.get("next") or request.POST.get("next")
-            if not next_url:
-                prof = getattr(user, "profile", None)
-                if user.is_staff or (prof and prof.role == "admin"):
-                    next_url = "admin_panel"
-                elif prof and prof.role == "delivery_boy":
-                    next_url = "delivery_dashboard"
-                else:
-                    next_url = "home"
-            return redirect(next_url)
-        else:
-            messages.error(request, "Invalid password. Please try again.")
+        user_obj = _find_user_by_mobile(mobile)
+        if user_obj is None:
+            messages.error(request, "No account found with this mobile number.")
             return render(request, "shop/login.html")
+
+        ok, err_msg = _verify_session_otp(request, mobile, otp_input, "login")
+        if not ok:
+            messages.error(request, err_msg)
+            return render(request, "shop/login.html")
+
+        if not user_obj.is_active:
+            messages.error(request, "This account is deactivated. Please contact support.")
+            return render(request, "shop/login.html")
+
+        login(request, user_obj)
+        messages.success(request, f"Welcome back, {user_obj.first_name or user_obj.username}!")
+
+        next_url = request.GET.get("next") or request.POST.get("next")
+        if not next_url:
+            prof = getattr(user_obj, "profile", None)
+            if user_obj.is_staff or (prof and prof.role == "admin"):
+                next_url = "admin_panel"
+            elif prof and prof.role == "delivery_boy":
+                next_url = "delivery_dashboard"
+            else:
+                next_url = "home"
+        return redirect(next_url)
 
     return render(request, "shop/login.html")
+
+
+def _normalize_phone(phone_str):
+    digits = "".join(ch for ch in str(phone_str or "") if ch.isdigit())
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
+@require_http_methods(["POST"])
+def forgot_password_verify(request):
+    """Verify user's email/username and registered mobile number before password reset."""
+    from django.core.signing import TimestampSigner
+
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, TypeError):
+        data = request.POST
+
+    identifier = str(data.get("identifier", "")).strip()
+    phone = str(data.get("phone", "")).strip()
+
+    if not identifier:
+        return JsonResponse({"error": "Please enter your registered email or username."}, status=400)
+
+    user = (
+        User.objects.filter(email__iexact=identifier).first()
+        or User.objects.filter(username__iexact=identifier).first()
+    )
+    if not user:
+        return JsonResponse({"error": "No account found with that email or username."}, status=404)
+
+    profile = getattr(user, "profile", None)
+    saved_phone = _normalize_phone(profile.phone if profile else "")
+    input_phone = _normalize_phone(phone)
+
+    if saved_phone:
+        if not input_phone or input_phone != saved_phone:
+            return JsonResponse({"error": "Mobile number does not match this account."}, status=400)
+
+    signer = TimestampSigner(salt="khamkar-password-reset")
+    token = signer.sign(str(user.pk))
+    return JsonResponse({
+        "success": True,
+        "token": token,
+        "username": user.email or user.username,
+        "message": "Account verified! Please enter your new password."
+    })
+
+
+@require_http_methods(["POST"])
+def forgot_password_reset(request):
+    """Reset password using a short-lived signed verification token."""
+    from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
+
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, TypeError):
+        data = request.POST
+
+    token = str(data.get("token", "")).strip()
+    new_password = str(data.get("new_password", ""))
+    confirm_password = str(data.get("confirm_password", ""))
+
+    if not token:
+        return JsonResponse({"error": "Verification token is missing. Please try again."}, status=400)
+    if len(new_password) < 6:
+        return JsonResponse({"error": "Password must be at least 6 characters long."}, status=400)
+    if new_password != confirm_password:
+        return JsonResponse({"error": "New passwords do not match."}, status=400)
+
+    signer = TimestampSigner(salt="khamkar-password-reset")
+    try:
+        user_pk = signer.unsign(token, max_age=600)
+        user = User.objects.get(pk=int(user_pk))
+    except SignatureExpired:
+        return JsonResponse({"error": "Reset session expired. Please verify your account again."}, status=400)
+    except (BadSignature, User.DoesNotExist, ValueError):
+        return JsonResponse({"error": "Invalid reset token. Please verify your account again."}, status=400)
+
+    user.set_password(new_password)
+    user.save()
+    return JsonResponse({
+        "success": True,
+        "message": "Password reset successfully! You can now log in with your new password."
+    })
 
 
 # ============================================================
@@ -977,22 +1209,27 @@ def login_view(request):
 @require_http_methods(["GET", "POST"])
 def register_view(request):
     """
-    Create a new user account with Profile (phone).
-    Fields expected: full_name, mobile, email, password, confirm_password.
+    Create a new user account with Mobile + OTP verification (no email required).
+    Fields expected: full_name, mobile, otp, password, confirm_password.
     """
     if request.user.is_authenticated:
         return redirect("home")
 
     if request.method == "POST":
         full_name = request.POST.get("full_name", "").strip()
-        mobile = request.POST.get("mobile", "").strip()
-        email = request.POST.get("email", "").strip()
+        raw_mobile = request.POST.get("mobile", "").strip()
+        mobile = _normalize_phone(raw_mobile)
+        otp_input = request.POST.get("otp", "").strip()
         password = request.POST.get("password", "")
         confirm_password = request.POST.get("confirm_password", "")
 
         # --- Basic validation ---
-        if not all([full_name, mobile, email, password, confirm_password]):
-            messages.error(request, "Please fill in all fields.")
+        if not all([full_name, mobile, otp_input, password, confirm_password]):
+            messages.error(request, "Please fill in all fields including OTP.")
+            return render(request, "shop/Signup.html")
+
+        if len(mobile) != 10:
+            messages.error(request, "Please enter a valid 10-digit mobile number.")
             return render(request, "shop/Signup.html")
 
         if password != confirm_password:
@@ -1003,23 +1240,23 @@ def register_view(request):
             messages.error(request, "Password must be at least 8 characters.")
             return render(request, "shop/Signup.html")
 
-        if User.objects.filter(email__iexact=email).exists():
-            messages.error(request, "An account with this email already exists.")
-            return render(request, "shop/Signup.html")
-
-        if Profile.objects.filter(phone=mobile).exists():
+        if _find_user_by_mobile(mobile):
             messages.error(request, "An account with this mobile number already exists.")
             return render(request, "shop/Signup.html")
 
-        # --- Create user ---
-        # Use email as username (unique identifier)
+        ok, err_msg = _verify_session_otp(request, mobile, otp_input, "register")
+        if not ok:
+            messages.error(request, err_msg)
+            return render(request, "shop/Signup.html")
+
+        # --- Create user (using mobile number as username, no email) ---
         name_parts = full_name.split(maxsplit=1)
         first_name = name_parts[0]
         last_name = name_parts[1] if len(name_parts) > 1 else ""
 
         user = User.objects.create_user(
-            username=email.lower(),
-            email=email.lower(),
+            username=mobile,
+            email="",
             password=password,
             first_name=first_name,
             last_name=last_name,
@@ -1278,13 +1515,19 @@ def admin_api_product_add(request):
     # Get or create category
     category, _ = Category.objects.get_or_create(name=category_name)
 
-    is_active_val = status in ["Active", "Available"]
+    stock_int = int(stock) if stock else 0
+
+    # If stock is 0, force unavailable regardless of status selection
+    if stock_int == 0:
+        is_active_val = False
+    else:
+        is_active_val = status in ["Active", "Available"]
 
     product = Product.objects.create(
         name=name,
         category=category,
         price=price,
-        stock=int(stock) if stock else 0,
+        stock=stock_int,
         is_active=is_active_val,
         quantity_label=quantity_label or name,
         description=description,
@@ -1322,6 +1565,7 @@ def admin_api_product_edit(request, product_id):
     category_name = request.POST.get("category", "").strip()
     price = request.POST.get("price")
     stock = request.POST.get("stock")
+    status = request.POST.get("status")
     quantity_label = request.POST.get("quantity_label")
     description = request.POST.get("description", "").strip()
     image = request.FILES.get("image")
@@ -1335,7 +1579,12 @@ def admin_api_product_edit(request, product_id):
         product.price = price
     if stock is not None and stock != "":
         product.stock = int(stock)
-    if status is not None:
+        # If stock becomes 0, force unavailable
+        if int(stock) == 0:
+            product.is_active = False
+        elif status is not None:
+            product.is_active = status in ["Active", "Available"]
+    elif status is not None:
         product.is_active = status in ["Active", "Available"]
     if quantity_label is not None and quantity_label.strip() != "":
         product.quantity_label = quantity_label.strip()
@@ -1516,6 +1765,13 @@ def admin_api_customers(request):
     return JsonResponse({"customers": data})
 
 
+PROTECTED_ADMIN_EMAILS = {"khamkaraditya65@gmail.com"}
+
+
+def _is_protected_admin(user):
+    return bool(user and user.email and user.email.strip().lower() in PROTECTED_ADMIN_EMAILS)
+
+
 @staff_member_required
 @require_http_methods(["POST"])
 def admin_api_customer_edit(request, customer_id):
@@ -1550,6 +1806,8 @@ def admin_api_customer_edit(request, customer_id):
         profile, _ = Profile.objects.get_or_create(user=customer)
         if role:
             role_clean = role.lower().replace(" ", "_")
+            if _is_protected_admin(customer) and role_clean not in ["admin", "store_admin"]:
+                return JsonResponse({"error": "Primary admin Aditya Khamkar cannot be removed from Admin role."}, status=403)
             if role_clean in ["admin", "store_admin"]:
                 customer.is_staff = True
                 profile.role = "admin"
@@ -1591,6 +1849,9 @@ def admin_api_customer_toggle_status(request, customer_id):
     except User.DoesNotExist:
         return JsonResponse({"error": "Customer not found."}, status=404)
 
+    if _is_protected_admin(customer) and customer.is_active:
+        return JsonResponse({"error": "Primary admin Aditya Khamkar cannot be deactivated."}, status=403)
+
     customer.is_active = not customer.is_active
     customer.save()
 
@@ -1609,6 +1870,9 @@ def admin_api_customer_toggle_role(request, customer_id):
         customer = User.objects.get(id=customer_id)
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found."}, status=404)
+
+    if _is_protected_admin(customer):
+        return JsonResponse({"error": "Primary admin Aditya Khamkar's role cannot be changed."}, status=403)
 
     profile, _ = Profile.objects.get_or_create(user=customer)
     
@@ -1640,6 +1904,8 @@ def admin_api_customer_delete(request, customer_id):
     """Delete a customer account."""
     try:
         customer = User.objects.get(id=customer_id)
+        if _is_protected_admin(customer):
+            return JsonResponse({"error": "Primary admin Aditya Khamkar (khamkaraditya65@gmail.com) cannot be deleted."}, status=403)
         if customer.id == request.user.id:
             return JsonResponse({"error": "You cannot delete your own account."}, status=400)
         customer.delete()
@@ -1924,10 +2190,13 @@ def delivery_dashboard(request):
     """
     profile = getattr(request.user, "profile", None)
     is_delivery = (profile and profile.role == "delivery_boy")
+    is_protected = _is_protected_admin(request.user)
     is_admin = request.user.is_staff or (profile and profile.role == "admin")
 
-    if not (is_delivery or is_admin):
-        messages.error(request, "Access denied. Only Delivery Partners and Store Admins can access the Delivery App.")
+    if not (is_delivery or is_protected):
+        messages.error(request, "Access denied. Only Delivery Partners and the Protected Admin can access the Delivery App.")
+        if is_admin:
+            return redirect("admin_panel")
         return redirect("home")
 
     selected_slot = request.GET.get("slot", "all")
@@ -2248,7 +2517,9 @@ def delivery_api_priority_orders(request):
     Orders taken by a delivery boy will NEVER show on the dashboard.
     """
     profile = getattr(request.user, "profile", None)
-    is_admin = request.user.is_staff or (profile and profile.role == "admin")
+    is_delivery = (profile and profile.role == "delivery_boy")
+    if not (is_delivery or _is_protected_admin(request.user)):
+        return JsonResponse({"error": "Access denied."}, status=403)
 
     orders = (
         Order.objects.filter(delivery_boy__isnull=True, status__in=["pending", "confirmed"])
@@ -2300,10 +2571,13 @@ def delivery_run_sheet(request):
     """
     profile = getattr(request.user, "profile", None)
     is_delivery = (profile and profile.role == "delivery_boy")
+    is_protected = _is_protected_admin(request.user)
     is_admin = request.user.is_staff or (profile and profile.role == "admin")
 
-    if not (is_delivery or is_admin):
-        messages.error(request, "Access denied. Only Delivery Partners and Admins can view Delivery Run Sheets.")
+    if not (is_delivery or is_protected):
+        messages.error(request, "Access denied. Only Delivery Partners and the Protected Admin can view Delivery Run Sheets.")
+        if is_admin:
+            return redirect("admin_panel")
         return redirect("home")
 
     # Date handling (default to today)

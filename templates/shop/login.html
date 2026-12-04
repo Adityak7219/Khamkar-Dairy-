@@ -168,84 +168,86 @@
 
                 {% csrf_token %}
 
-                <!-- Email / Mobile -->
+                <!-- Mobile Number -->
 
                 <div class="form-group">
 
-                    <label for="email">
-                        Email, Username or Mobile Number
+                    <label for="mobile">
+                        Mobile Number
                     </label>
 
-                    <div class="input-wrapper">
+                    <div class="input-wrapper" style="display:flex; gap:8px; align-items:center;">
 
                         <span class="input-icon">
-                            ♙
+                            📱
                         </span>
 
                         <input
-                            type="text"
-                            id="email"
-                            name="email"
-                            placeholder="Enter email, username or mobile"
-                            autocomplete="username"
-                            required
-                        >
-
-                    </div>
-
-                    <small
-                        class="error-message"
-                        id="emailError">
-                    </small>
-
-                </div>
-
-
-                <!-- Password -->
-
-                <div class="form-group">
-
-                    <div class="password-heading">
-
-                        <label for="password">
-                            Password
-                        </label>
-
-                        <a href="#" id="forgotPassword">
-                            Forgot Password?
-                        </a>
-
-                    </div>
-
-
-                    <div class="input-wrapper">
-
-                        <span class="input-icon">
-                            🔒
-                        </span>
-
-                        <input
-                            type="password"
-                            id="password"
-                            name="password"
-                            placeholder="Enter your password"
-                            autocomplete="current-password"
+                            type="tel"
+                            id="mobile"
+                            name="mobile"
+                            placeholder="Enter 10-digit mobile number"
+                            maxlength="10"
+                            inputmode="numeric"
+                            autocomplete="tel"
                             required
                         >
 
                         <button
                             type="button"
-                            class="show-password"
-                            id="togglePassword"
-                            aria-label="Show password">
-                            👁
+                            id="sendLoginOtpBtn"
+                            style="flex-shrink:0; padding:10px 14px; background:#077a47; color:#fff; border:none; border-radius:8px; font-size:13px; font-weight:700; cursor:pointer;">
+                            Send OTP
                         </button>
 
                     </div>
 
                     <small
                         class="error-message"
-                        id="passwordError">
+                        id="mobileError">
+                    </small>
+
+                </div>
+
+
+                <!-- OTP -->
+
+                <div class="form-group">
+
+                    <div class="password-heading">
+
+                        <label for="otp">
+                            Enter OTP
+                        </label>
+
+                        <span id="loginOtpTimer" style="font-size:12px; color:#6b7280;"></span>
+
+                    </div>
+
+                    <div class="input-wrapper">
+
+                        <span class="input-icon">
+                            🔑
+                        </span>
+
+                        <input
+                            type="text"
+                            id="otp"
+                            name="otp"
+                            placeholder="Enter 6-digit OTP"
+                            maxlength="6"
+                            inputmode="numeric"
+                            autocomplete="one-time-code"
+                            required
+                        >
+
+                    </div>
+
+                    <div id="loginOtpStatus" style="display:none; margin-top:8px; padding:8px 12px; border-radius:8px; font-size:12.5px; font-weight:600;"></div>
+
+                    <small
+                        class="error-message"
+                        id="otpError">
                     </small>
 
                 </div>
@@ -343,8 +345,56 @@
 
 </div>
 
+<!-- ================= FORGOT PASSWORD MODAL ================= -->
+<div id="forgotPasswordModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:9999; align-items:center; justify-content:center; padding:16px;">
+    <div style="background:#fff; width:100%; max-width:420px; border-radius:18px; padding:26px; box-shadow:0 20px 50px rgba(0,0,0,0.25); position:relative; font-family:inherit;">
+        <button type="button" id="closeForgotModal" aria-label="Close" style="position:absolute; top:14px; right:14px; background:#f3f4f6; border:none; width:32px; height:32px; border-radius:50%; font-size:16px; cursor:pointer; color:#374151;">✕</button>
 
-<script src="{% static 'js/Login.js' %}"></script>
+        <div style="margin-bottom:16px;">
+            <h3 style="margin:0 0 6px; font-size:20px; color:#064e34;">🔐 Reset Password</h3>
+            <p id="forgotSubtitle" style="margin:0; font-size:13px; color:#6b7280;">Verify your registered email and mobile number to reset your password.</p>
+        </div>
+
+        <div id="forgotAlert" style="display:none; padding:10px 12px; border-radius:10px; font-size:13px; font-weight:600; margin-bottom:14px;"></div>
+
+        <!-- Step 1: Verify Account -->
+        <form id="forgotVerifyForm">
+            <div style="margin-bottom:14px;">
+                <label for="fpIdentifier" style="display:block; font-size:13px; font-weight:600; color:#374151; margin-bottom:6px;">Email or Username</label>
+                <input type="text" id="fpIdentifier" placeholder="Enter registered email or username" required
+                    style="width:100%; padding:11px 13px; border:1.5px solid #d1d5db; border-radius:10px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <div style="margin-bottom:18px;">
+                <label for="fpPhone" style="display:block; font-size:13px; font-weight:600; color:#374151; margin-bottom:6px;">Registered Mobile Number</label>
+                <input type="tel" id="fpPhone" placeholder="Enter 10-digit mobile number" required
+                    style="width:100%; padding:11px 13px; border:1.5px solid #d1d5db; border-radius:10px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <button type="submit" id="fpVerifyBtn" style="width:100%; padding:12px; background:#077a47; color:#fff; border:none; border-radius:10px; font-size:15px; font-weight:700; cursor:pointer;">
+                Verify &amp; Continue →
+            </button>
+        </form>
+
+        <!-- Step 2: Set New Password -->
+        <form id="forgotResetForm" style="display:none;">
+            <input type="hidden" id="fpResetToken">
+            <div style="margin-bottom:14px;">
+                <label for="fpNewPassword" style="display:block; font-size:13px; font-weight:600; color:#374151; margin-bottom:6px;">New Password</label>
+                <input type="password" id="fpNewPassword" placeholder="Minimum 6 characters" minlength="6" required
+                    style="width:100%; padding:11px 13px; border:1.5px solid #d1d5db; border-radius:10px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <div style="margin-bottom:18px;">
+                <label for="fpConfirmPassword" style="display:block; font-size:13px; font-weight:600; color:#374151; margin-bottom:6px;">Confirm New Password</label>
+                <input type="password" id="fpConfirmPassword" placeholder="Re-enter new password" minlength="6" required
+                    style="width:100%; padding:11px 13px; border:1.5px solid #d1d5db; border-radius:10px; font-size:14px; box-sizing:border-box;">
+            </div>
+            <button type="submit" id="fpResetBtn" style="width:100%; padding:12px; background:#077a47; color:#fff; border:none; border-radius:10px; font-size:15px; font-weight:700; cursor:pointer;">
+                Reset Password ✓
+            </button>
+        </form>
+    </div>
+</div>
+
+<script src="{% static 'js/login.js' %}?v=20261204"></script>
 
 </body>
 </html>
