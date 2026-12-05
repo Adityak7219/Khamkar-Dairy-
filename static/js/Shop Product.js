@@ -1447,12 +1447,13 @@ modalStyle.textContent = `
     display: flex; align-items: center; justify-content: center;
 }
 .product-modal-image-container {
-    width: 100%; height: 180px;
-    background: linear-gradient(145deg, #e8f5ee, #c8e6d6);
+    width: 100%; height: 220px;
+    background: #f4faf7;
     border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    padding: 10px; box-sizing: border-box; overflow: hidden;
     margin-bottom: 16px;
 }
-.modal-product-photo { width: 100%; height: 100%; object-fit: cover; border-radius: 12px; }
+.modal-product-photo { width: 100%; height: 100%; object-fit: contain; border-radius: 10px; }
 .product-modal-image-container .food { font-size: 80px; }
 .product-modal-category {
     font-size: 12px; font-weight: 700; color: var(--green, #006b3c);
@@ -1487,6 +1488,12 @@ function openProductModal(productId) {
     document.getElementById('modalProductTitle').textContent = product.name;
     document.getElementById('modalProductSize').textContent = product.size;
     document.getElementById('modalProductPrice').textContent = '₹' + product.price;
+    const descEl = document.getElementById('modalProductDescription');
+    if (descEl) {
+        descEl.textContent = (product.description && product.description.trim())
+            ? product.description
+            : 'This is a high-quality fresh dairy product delivered straight to you. Enjoy the best taste and health benefits!';
+    }
 
     const imgEl = document.getElementById('modalProductImage');
     const emojiEl = document.getElementById('modalProductEmoji');

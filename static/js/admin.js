@@ -268,6 +268,7 @@ document
         const price = document.getElementById("productPrice").value;
         const stock = document.getElementById("productStock").value;
         const status = document.getElementById("productStatus").value;
+        const description = (document.getElementById("productDescription") ? document.getElementById("productDescription").value.trim() : "");
         const imageInput = document.getElementById("productImage");
 
         if (!name || !category || !price || !stock) {
@@ -282,6 +283,7 @@ document
         formData.append("price", price);
         formData.append("stock", stock);
         formData.append("status", status);
+        formData.append("description", description);
 
         if (imageInput.files.length > 0) {
             formData.append("image", imageInput.files[0]);
@@ -313,6 +315,7 @@ document
                     if (row) {
                         const p = data.product;
                         row.setAttribute("data-quantity-label", p.quantity_label || "");
+                        row.setAttribute("data-description", p.description || "");
                         const qtySubtext = p.quantity_label ? '<div style="font-size: 12px; color: #078046; font-weight: 500;">' + p.quantity_label + '</div>' : '';
                         row.cells[1].innerHTML = "<strong>" + p.name + "</strong>" + qtySubtext;
                         row.cells[2].textContent = p.category;
@@ -336,6 +339,7 @@ document
                     const row = document.createElement("tr");
                     row.setAttribute("data-product-id", p.id);
                     row.setAttribute("data-quantity-label", p.quantity_label || "");
+                    row.setAttribute("data-description", p.description || "");
 
                     const statusClass = p.is_active ? "btn-available" : "btn-unavailable";
                     const statusText = p.is_active ? "● Available" : "● Unavailable";
@@ -490,6 +494,7 @@ function editProduct(button) {
     const row = button.closest("tr");
     const productId = row.getAttribute("data-product-id");
     const quantityLabel = row.getAttribute("data-quantity-label") || "";
+    const description = row.getAttribute("data-description") || "";
 
     const nameElem = row.cells[1].querySelector("strong");
     const name = nameElem ? nameElem.innerText : row.cells[1].innerText;
@@ -509,6 +514,9 @@ function editProduct(button) {
     document.getElementById("productName").value = name;
     if (document.getElementById("productQuantityLabel")) {
         document.getElementById("productQuantityLabel").value = quantityLabel;
+    }
+    if (document.getElementById("productDescription")) {
+        document.getElementById("productDescription").value = description;
     }
     document.getElementById("productPrice").value = price;
     document.getElementById("productStock").value = stock;
@@ -828,20 +836,130 @@ if (productSearch) {
 }
 
 
-/* ================= SEARCH — Orders ================= */
+/* ================= SEARCH & DATE FILTER — Orders ================= */
+
+let activeOrderDateRange = "all";
+
+function formatLocalYMD(dateObj) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+    const d = String(dateObj.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + d;
+}
+
+function setOrderDatePreset(range, btn) {
+    activeOrderDateRange = range;
+    const picker = document.getElementById("orderDateFilter");
+    if (picker) picker.value = "";
+
+    document.querySelectorAll(".order-date-btn").forEach(function (b) {
+        b.classList.remove("active");
+        b.style.background = "#fff";
+        b.style.color = "#374151";
+        b.style.borderColor = "#d1d5db";
+        b.style.fontWeight = "600";
+    });
+    if (btn) {
+        btn.classList.add("active");
+        btn.style.background = "#078046";
+        btn.style.color = "#fff";
+        btn.style.borderColor = "#078046";
+        btn.style.fontWeight = "700";
+    }
+    filterAdminOrders();
+}
+
+function onOrderDatePickerChange(dateStr) {
+    activeOrderDateRange = dateStr ? ("exact:" + dateStr) : "all";
+    document.querySelectorAll(".order-date-btn").forEach(function (b) {
+        b.classList.remove("active");
+        b.style.background = "#fff";
+        b.style.color = "#374151";
+        b.style.borderColor = "#d1d5db";
+        b.style.fontWeight = "600";
+    });
+    if (!dateStr) {
+        const allBtn = document.querySelector('.order-date-btn[data-range="all"]');
+        if (allBtn) setOrderDatePreset("all", allBtn);
+        return;
+    }
+    filterAdminOrders();
+}
+
+function filterAdminOrders() {
+    const orderSearchEl = document.getElementById("orderSearch");
+    const search = orderSearchEl ? orderSearchEl.value.toLowerCase().trim() : "";
+    const orderRows = document.querySelectorAll("#orderTable tr.order-data-row");
+    const groupRows = document.querySelectorAll("#orderTable tr.order-date-group");
+
+    const now = new Date();
+    const todayStr = formatLocalYMD(now);
+    const yest = new Date(now);
+    yest.setDate(yest.getDate() - 1);
+    const yestStr = formatLocalYMD(yest);
+    const sevenAgo = new Date(now);
+    sevenAgo.setDate(sevenAgo.getDate() - 6);
+    const sevenAgoStr = formatLocalYMD(sevenAgo);
+
+    const visibleDates = new Set();
+    let visibleCount = 0;
+
+    orderRows.forEach(function (row) {
+        const rowDate = row.getAttribute("data-order-date") || "";
+        const text = row.innerText.toLowerCase();
+
+        let dateMatch = true;
+        if (activeOrderDateRange === "today") {
+            dateMatch = (rowDate === todayStr);
+        } else if (activeOrderDateRange === "yesterday") {
+            dateMatch = (rowDate === yestStr);
+        } else if (activeOrderDateRange === "7days") {
+            dateMatch = (rowDate >= sevenAgoStr && rowDate <= todayStr);
+        } else if (activeOrderDateRange.startsWith("exact:")) {
+            const targetDate = activeOrderDateRange.slice(6);
+            dateMatch = (rowDate === targetDate);
+        }
+
+        const searchMatch = !search || text.includes(search);
+        const show = dateMatch && searchMatch;
+        row.style.display = show ? "" : "none";
+        if (show) {
+            visibleCount++;
+            visibleDates.add(rowDate);
+        }
+    });
+
+    groupRows.forEach(function (gRow) {
+        const gDate = gRow.getAttribute("data-order-date") || "";
+        gRow.style.display = visibleDates.has(gDate) ? "" : "none";
+    });
+
+    const badge = document.getElementById("orderCountBadge");
+    if (badge) {
+        badge.textContent = visibleCount + (visibleCount === 1 ? " order" : " orders");
+    }
+
+    const tbody = document.getElementById("orderTable");
+    if (tbody) {
+        let emptyRow = document.getElementById("orderFilterEmptyRow");
+        if (visibleCount === 0 && orderRows.length > 0) {
+            if (!emptyRow) {
+                emptyRow = document.createElement("tr");
+                emptyRow.id = "orderFilterEmptyRow";
+                emptyRow.innerHTML = '<td colspan="8" style="text-align:center;padding:2rem;color:#888;">No orders found for the selected date / search.</td>';
+                tbody.appendChild(emptyRow);
+            }
+            emptyRow.style.display = "";
+        } else if (emptyRow) {
+            emptyRow.style.display = "none";
+        }
+    }
+}
 
 const orderSearch = document.getElementById("orderSearch");
 
 if (orderSearch) {
-    orderSearch.addEventListener("input", function () {
-        const search = this.value.toLowerCase();
-        const rows = document.querySelectorAll("#orderTable tr");
-
-        rows.forEach(function (row) {
-            const text = row.innerText.toLowerCase();
-            row.style.display = text.includes(search) ? "" : "none";
-        });
-    });
+    orderSearch.addEventListener("input", filterAdminOrders);
 }
 
 
@@ -1899,7 +2017,7 @@ function renderSyncedProducts(products) {
             'No products found. Add your first product!</td></tr>';
     } else {
         table.innerHTML = products.map(function (p) {
-            return '<tr data-product-id="' + escapeHtml(p.id) + '" data-quantity-label="' + escapeHtml(p.quantity_label || "") + '">' +
+            return '<tr data-product-id="' + escapeHtml(p.id) + '" data-quantity-label="' + escapeHtml(p.quantity_label || "") + '" data-description="' + escapeHtml(p.description || "") + '">' +
                 buildProductRowHTML(p) +
                 '</tr>';
         }).join("");

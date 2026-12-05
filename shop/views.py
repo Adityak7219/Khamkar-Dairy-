@@ -53,6 +53,7 @@ def _serialize_customer_product(p, user_favorite_ids):
         "stock": p.stock,
         "is_active": p.is_active,
         "is_favorite": p.id in user_favorite_ids,
+        "description": p.description or "",
     }
 
 
@@ -100,6 +101,7 @@ def shop_product(request):
             "stock": p.stock,
             "is_active": p.is_active,
             "is_favorite": p.id in user_favorite_ids,
+            "description": p.description or "",
         })
 
     context = {
@@ -1548,6 +1550,7 @@ def admin_api_product_add(request):
             "is_active": product.is_active,
             "image": product.image.url if product.image else "",
             "quantity_label": product.quantity_label,
+            "description": product.description,
         }
     })
 
@@ -1588,7 +1591,7 @@ def admin_api_product_edit(request, product_id):
         product.is_active = status in ["Active", "Available"]
     if quantity_label is not None and quantity_label.strip() != "":
         product.quantity_label = quantity_label.strip()
-    if description:
+    if "description" in request.POST:
         product.description = description
     if image:
         product.image = image
@@ -1606,6 +1609,7 @@ def admin_api_product_edit(request, product_id):
             "is_active": product.is_active,
             "image": product.image.url if product.image else "",
             "quantity_label": product.quantity_label,
+            "description": product.description,
         }
     })
 

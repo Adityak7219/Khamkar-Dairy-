@@ -156,39 +156,81 @@ function closeSOSModal() {
 }
 
 
-// ── AUDIO CHIME FEEDBACK (Web Audio API) ──
+// ── AUDIO CHIME FEEDBACK (Web Audio API with autoplay unlock) ──
+let sharedDeliveryAudioCtx = null;
+
+function getUnlockedAudioCtx() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedDeliveryAudioCtx) {
+        sharedDeliveryAudioCtx = new AudioCtx();
+    }
+    if (sharedDeliveryAudioCtx.state === 'suspended') {
+        sharedDeliveryAudioCtx.resume().catch(() => {});
+    }
+    return sharedDeliveryAudioCtx;
+}
+
+['click', 'touchstart', 'keydown'].forEach(evt => {
+    document.addEventListener(evt, () => {
+        getUnlockedAudioCtx();
+        if ('Notification' in window && Notification.permission === 'default') {
+            Notification.requestPermission().catch(() => {});
+        }
+    }, { once: true, passive: true });
+});
+
 function playDeliveryChime() {
     try {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
-        if (!AudioContext) return;
-        const ctx = new AudioContext();
-        
-        // Note 1 (E5)
-        const osc1 = ctx.createOscillator();
-        const gain1 = ctx.createGain();
-        osc1.type = 'sine';
-        osc1.frequency.setValueAtTime(659.25, ctx.currentTime);
-        gain1.gain.setValueAtTime(0.2, ctx.currentTime);
-        gain1.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-        osc1.connect(gain1);
-        gain1.connect(ctx.destination);
-        osc1.start(ctx.currentTime);
-        osc1.stop(ctx.currentTime + 0.3);
+        const ctx = getUnlockedAudioCtx();
+        if (!ctx) return;
 
-        // Note 2 (A5 - cheerful higher tone)
-        const osc2 = ctx.createOscillator();
-        const gain2 = ctx.createGain();
-        osc2.type = 'sine';
-        osc2.frequency.setValueAtTime(880.00, ctx.currentTime + 0.15);
-        gain2.gain.setValueAtTime(0.25, ctx.currentTime + 0.15);
-        gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.55);
-        osc2.connect(gain2);
-        gain2.connect(ctx.destination);
-        osc2.start(ctx.currentTime + 0.15);
-        osc2.stop(ctx.currentTime + 0.55);
+        const playNotes = () => {
+            const notes = [
+                { freq: 659.25, start: 0, dur: 0.25, vol: 0.45 },
+                { freq: 880.00, start: 0.16, dur: 0.28, vol: 0.5 },
+                { freq: 1046.50, start: 0.34, dur: 0.4, vol: 0.5 },
+            ];
+            notes.forEach(n => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(n.freq, ctx.currentTime + n.start);
+                gain.gain.setValueAtTime(n.vol, ctx.currentTime + n.start);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + n.start + n.dur);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(ctx.currentTime + n.start);
+                osc.stop(ctx.currentTime + n.start + n.dur);
+            });
+        };
+
+        if (ctx.state === 'suspended') {
+            ctx.resume().then(playNotes).catch(() => {});
+        } else {
+            playNotes();
+        }
     } catch (e) {
         // AudioContext ignore
     }
+}
+
+function showBrowserOrderNotification(newOrders) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+        const first = newOrders[0];
+        const title = newOrders.length === 1
+            ? `🛵 New Order #${first.order_id}`
+            : `🛵 ${newOrders.length} New Orders Arrived!`;
+        const body = newOrders.length === 1
+            ? `${first.customer_name} • ₹${first.total} (${first.items_summary})`
+            : `Tap to view and accept new delivery orders.`;
+        const notif = new Notification(title, { body: body, tag: 'khamkar-new-order' });
+        notif.onclick = () => {
+            window.focus();
+            notif.close();
+        };
+    } catch (e) {}
 }
 
 
@@ -1204,12 +1246,16 @@ function fetchPriorityOrders(isManual = false) {
         showToast('Checking for new orders...', 'info');
     }
 
-    fetch('/delivery/api/priority-orders/')
+    fetch('/delivery/api/priority-orders/', { cache: 'no-store' })
     .then(res => res.json())
     .then(data => {
         if (data.success && data.orders) {
             if (badgeEl) {
                 badgeEl.textContent = `${data.pending_count} Available`;
+            }
+            const headerBadge = document.getElementById('headerNotificationBadge');
+            if (headerBadge) {
+                headerBadge.textContent = data.pending_count;
             }
 
             // Check if there are new orders that arrived
@@ -1219,6 +1265,7 @@ function fetchPriorityOrders(isManual = false) {
             if (newOrdersFound.length > 0) {
                 showToast(`🔔 ${newOrdersFound.length} new order(s) arrived!`, 'success');
                 playDeliveryChime();
+                showBrowserOrderNotification(newOrdersFound);
             } else if (isManual) {
                 showToast('Orders are up to date.', 'success');
             }
@@ -1298,10 +1345,8 @@ function fetchPriorityOrders(isManual = false) {
     });
 }
 
-// Auto-poll priority orders every 12 seconds so accepted orders immediately disappear from others
+// Auto-poll priority orders every 4 seconds so new orders & sound alerts trigger quickly
 setInterval(() => {
-    if (!document.hidden) {
-        fetchPriorityOrders(false);
-    }
-}, 12000);
+    fetchPriorityOrders(false);
+}, 4000);
 
