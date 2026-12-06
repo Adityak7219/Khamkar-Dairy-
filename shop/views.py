@@ -2244,21 +2244,26 @@ def delivery_dashboard(request):
             db_models.Q(user__profile__phone__icontains=search_query)
         )
 
-    # Summary Statistics & Active Orders
+    # Summary Statistics & Active Orders (Today's KPIs + My Orders tab counts)
+    today_qs = visible_orders.filter(created_at__date=today)
+    available_pending = Order.objects.filter(delivery_boy__isnull=True, status__in=["pending", "confirmed"])
+
     if not is_admin:
         my_delivered = visible_orders.filter(status="delivered")
         my_out = visible_orders.filter(status="out_for_delivery")
         my_cancelled = visible_orders.filter(status="cancelled")
-        available_pending = Order.objects.filter(delivery_boy__isnull=True, status__in=["pending", "confirmed"])
 
-        delivered_count = my_delivered.count()
+        today_delivered = my_delivered.filter(Q(delivered_at__date=today) | Q(delivered_at__isnull=True, created_at__date=today))
+        today_cancelled = my_cancelled.filter(created_at__date=today)
+
+        delivered_count = today_delivered.count()
         out_count = my_out.count()
-        cancelled_count = my_cancelled.count()
-        total_count = visible_orders.count()
+        cancelled_count = today_cancelled.count()
         pending_count = available_pending.count()
+        total_count = today_qs.count() + pending_count
 
-        delivered_cod_total = my_delivered.filter(payment_method="cod").aggregate(total=Sum("total_amount"))["total"] or 0
-        delivered_upi_total = my_delivered.filter(payment_method__in=["online", "wallet"]).aggregate(total=Sum("total_amount"))["total"] or 0
+        delivered_cod_total = today_delivered.filter(payment_method="cod").aggregate(total=Sum("total_amount"))["total"] or 0
+        delivered_upi_total = today_delivered.filter(payment_method__in=["online", "wallet"]).aggregate(total=Sum("total_amount"))["total"] or 0
         delivered_collection_total = delivered_cod_total + delivered_upi_total
 
         cash_collected = delivered_cod_total
@@ -2273,28 +2278,31 @@ def delivery_dashboard(request):
             .order_by("status", "-created_at")[:30]
         )
         delivered_orders = (
-            my_delivered.select_related("user", "user__profile", "delivery_boy")
+            today_delivered.select_related("user", "user__profile", "delivery_boy")
             .prefetch_related("items", "items__product")
-            .order_by("-delivered_at", "-created_at")[:15]
+            .order_by("-delivered_at", "-created_at")
         )
     else:
         all_orders = Order.objects.all()
-        total_count = all_orders.exclude(status="cancelled").count()
+        today_all = all_orders.filter(created_at__date=today)
+        today_delivered = all_orders.filter(status="delivered").filter(
+            Q(delivered_at__date=today) | Q(delivered_at__isnull=True, created_at__date=today)
+        )
+        today_cancelled = today_all.filter(status="cancelled")
+
         pending_count = all_orders.filter(status__in=["pending", "confirmed"]).count()
         out_count = all_orders.filter(status="out_for_delivery").count()
-        delivered_count = all_orders.filter(status="delivered").count()
-        cancelled_count = all_orders.filter(status="cancelled").count()
+        delivered_count = today_delivered.count()
+        cancelled_count = today_cancelled.count()
+        total_count = today_all.count()
 
-        cod_orders = all_orders.filter(payment_method="cod").exclude(status="cancelled")
-        online_orders = all_orders.filter(payment_method__in=["online", "wallet"]).exclude(status="cancelled")
-
-        cash_collected = cod_orders.aggregate(total=Sum("total_amount"))["total"] or 0
-        upi_collected = online_orders.aggregate(total=Sum("total_amount"))["total"] or 0
-        total_collection = cash_collected + upi_collected
-
-        delivered_cod_total = all_orders.filter(status="delivered", payment_method="cod").aggregate(total=Sum("total_amount"))["total"] or 0
-        delivered_upi_total = all_orders.filter(status="delivered", payment_method__in=["online", "wallet"]).aggregate(total=Sum("total_amount"))["total"] or 0
+        delivered_cod_total = today_delivered.filter(payment_method="cod").aggregate(total=Sum("total_amount"))["total"] or 0
+        delivered_upi_total = today_delivered.filter(payment_method__in=["online", "wallet"]).aggregate(total=Sum("total_amount"))["total"] or 0
         delivered_collection_total = delivered_cod_total + delivered_upi_total
+
+        cash_collected = delivered_cod_total
+        upi_collected = delivered_upi_total
+        total_collection = delivered_collection_total
 
         active_orders = (
             Order.objects.filter(status__in=["pending", "confirmed", "out_for_delivery"])
@@ -2303,10 +2311,9 @@ def delivery_dashboard(request):
             .order_by("status", "-created_at")[:30]
         )
         delivered_orders = (
-            Order.objects.filter(status="delivered")
-            .select_related("user", "user__profile", "delivery_boy")
+            today_delivered.select_related("user", "user__profile", "delivery_boy")
             .prefetch_related("items", "items__product")
-            .order_by("-delivered_at", "-created_at")[:15]
+            .order_by("-delivered_at", "-created_at")
         )
 
     # Delivery Boy Incentive / Payout
@@ -2335,9 +2342,20 @@ def delivery_dashboard(request):
     morning_count = visible_orders.filter(delivery_slot="morning").exclude(status="cancelled").count()
     evening_count = visible_orders.filter(delivery_slot="evening").exclude(status="cancelled").count()
 
+    my_active_order = (
+        Order.objects.filter(delivery_boy=request.user, status="out_for_delivery")
+        .select_related("user", "user__profile")
+        .prefetch_related("items", "items__product")
+        .order_by("-created_at")
+        .first()
+    )
+    my_active_order_json = json.dumps(_serialize_delivery_order(my_active_order, can_take=False, is_my_order=True)) if my_active_order else "null"
+
     context = {
         "orders": orders_qs[:100],
         "active_orders": active_orders,
+        "my_active_order": my_active_order,
+        "my_active_order_json": my_active_order_json,
         "delivered_orders": delivered_orders,
         "selected_slot": selected_slot,
         "selected_status": selected_status,
@@ -2437,6 +2455,16 @@ def delivery_take_order(request, order_id):
         if order.status == "cancelled":
             return JsonResponse({"error": "Order has been cancelled."}, status=400)
 
+        # Single active order rule: delivery boy can only take 1 order at a time
+        existing_active = Order.objects.filter(
+            delivery_boy=request.user,
+            status="out_for_delivery"
+        ).exclude(order_id=order_id).first()
+        if existing_active:
+            return JsonResponse({
+                "error": f"You already have an active order (#{existing_active.order_id}). Deliver it first before taking another order."
+            }, status=400)
+
         # Check if already taken by another delivery boy
         if order.delivery_boy and order.delivery_boy != request.user:
             other_name = order.delivery_boy.get_full_name() or order.delivery_boy.username
@@ -2446,33 +2474,14 @@ def delivery_take_order(request, order_id):
         order.status = "out_for_delivery"
         order.save()
 
-        items_summary = ", ".join([f"{item.quantity} {item.item_label}" for item in order.items.all()[:3]]) or "1 Order Pack"
-        items_data = [{"name": item.item_name, "qty": item.quantity, "total": str(item.total_price)} for item in order.items.all()]
-
         return JsonResponse({
             "success": True,
-            "message": f"Order #{order.order_id} taken successfully! Moved to My Orders.",
+            "message": f"Order #{order.order_id} accepted! Complete this delivery before taking another.",
             "order_id": order.order_id,
             "status": "out_for_delivery",
             "status_display": "Out for Delivery",
             "delivery_boy_name": request.user.get_full_name() or request.user.username,
-            "order": {
-                "order_id": order.order_id,
-                "customer_name": order.customer_name,
-                "customer_phone": order.customer_phone,
-                "customer_address": order.customer_address,
-                "total_amount": str(order.total_amount),
-                "is_prepaid": order.is_prepaid,
-                "payment_display": order.get_payment_method_display(),
-                "status": order.status,
-                "status_display": "Out for Delivery",
-                "delivery_slot": order.delivery_slot,
-                "slot_display": order.get_delivery_slot_display(),
-                "created_time": order.created_at.strftime("%I:%M %p") if order.created_at else "",
-                "maps_navigation_url": order.maps_navigation_url,
-                "items_summary": items_summary,
-                "items": items_data,
-            }
+            "order": _serialize_delivery_order(order, can_take=False, is_my_order=True),
         })
     except Order.DoesNotExist:
         return JsonResponse({"error": f"Order #{order_id} not found."}, status=404)
@@ -2512,18 +2521,57 @@ def delivery_complete_order(request, order_id):
         return JsonResponse({"error": f"Order #{order_id} not found."}, status=404)
 
 
+def _serialize_delivery_order(o, can_take=True, is_my_order=False):
+    items_summary = ", ".join([f"{item.quantity} {item.item_label}" for item in o.items.all()[:3]]) or "1 Order Pack"
+    items_data = [
+        {"name": item.item_name, "qty": item.quantity, "label": item.item_label, "total": str(item.total_price)}
+        for item in o.items.all()
+    ]
+    return {
+        "order_id": o.order_id,
+        "customer_name": o.customer_name,
+        "customer_phone": o.customer_phone,
+        "customer_address": o.customer_address,
+        "total_amount": str(o.total_amount),
+        "is_prepaid": o.is_prepaid,
+        "payment_display": o.get_payment_method_display(),
+        "status": o.status,
+        "status_display": o.get_status_display(),
+        "delivery_slot": o.delivery_slot,
+        "slot_display": o.get_delivery_slot_display(),
+        "maps_navigation_url": o.maps_navigation_url,
+        "has_live_location": o.has_live_location,
+        "latitude": float(o.effective_latitude) if o.effective_latitude else None,
+        "longitude": float(o.effective_longitude) if o.effective_longitude else None,
+        "can_take": can_take,
+        "is_my_order": is_my_order,
+        "items_summary": items_summary,
+        "items": items_data,
+        "created_time": o.created_at.strftime("%I:%M %p") if o.created_at else "",
+        "created_date": o.created_at.strftime("%Y-%m-%d") if o.created_at else "",
+    }
+
+
 @login_required
 @require_http_methods(["GET"])
 def delivery_api_priority_orders(request):
     """
-    Live polling endpoint for Priority Deliveries on the Dashboard.
-    Returns ONLY unassigned pending orders (not taken by anyone).
-    Orders taken by a delivery boy will NEVER show on the dashboard.
+    Live polling endpoint for Priority Deliveries & Orders section.
+    Returns unassigned pending orders AND the delivery boy's current active order (max 1).
     """
     profile = getattr(request.user, "profile", None)
     is_delivery = (profile and profile.role == "delivery_boy")
     if not (is_delivery or _is_protected_admin(request.user)):
         return JsonResponse({"error": "Access denied."}, status=403)
+
+    my_active = (
+        Order.objects.filter(delivery_boy=request.user, status="out_for_delivery")
+        .select_related("user", "user__profile")
+        .prefetch_related("items", "items__product")
+        .order_by("-created_at")
+        .first()
+    )
+    has_active_order = my_active is not None
 
     orders = (
         Order.objects.filter(delivery_boy__isnull=True, status__in=["pending", "confirmed"])
@@ -2532,33 +2580,14 @@ def delivery_api_priority_orders(request):
         .order_by("-created_at")[:25]
     )
 
-    data = []
-    for o in orders:
-        items_summary = ", ".join([f"{item.quantity} {item.item_label}" for item in o.items.all()[:3]]) or "1 Order Pack"
-        data.append({
-            "order_id": o.order_id,
-            "customer_name": o.customer_name,
-            "customer_phone": o.customer_phone,
-            "customer_address": o.customer_address,
-            "total_amount": str(o.total_amount),
-            "is_prepaid": o.is_prepaid,
-            "status": o.status,
-            "status_display": o.get_status_display(),
-            "delivery_slot": o.delivery_slot,
-            "slot_display": o.get_delivery_slot_display(),
-            "maps_navigation_url": o.maps_navigation_url,
-            "has_live_location": o.has_live_location,
-            "latitude": float(o.effective_latitude) if o.effective_latitude else None,
-            "longitude": float(o.effective_longitude) if o.effective_longitude else None,
-            "can_take": True,
-            "items_summary": items_summary,
-            "created_time": o.created_at.strftime("%I:%M %p") if o.created_at else "",
-        })
+    data = [_serialize_delivery_order(o, can_take=(not has_active_order), is_my_order=False) for o in orders]
 
     return JsonResponse({
         "success": True,
         "orders": data,
         "pending_count": orders.count(),
+        "has_active_order": has_active_order,
+        "my_active_order": _serialize_delivery_order(my_active, can_take=False, is_my_order=True) if my_active else None,
     })
 
 

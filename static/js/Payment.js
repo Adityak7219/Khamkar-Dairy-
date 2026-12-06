@@ -422,35 +422,58 @@ function makePayment() {
         orderButton.innerHTML = "<span>⏳</span> Processing Payment...";
     }
 
-    fetch("/payment/process/", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-            "X-CSRFToken": csrftoken
-        },
-        body: JSON.stringify(payload)
-    })
+    const sendCheckoutRequest = () => {
+        fetch("/payment/process/", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrftoken
+            },
+            body: JSON.stringify(payload)
+        })
         .then(res => res.json())
         .then(data => {
             if (data.success) {
-                window.location.href = data.redirect_url;
+                window.location.href = data.redirect_url || ("/orders/?new_order=" + (data.order_id || ""));
             } else {
-                showPaymentError(data.error || "Failed to process payment. Please verify your details.");
                 if (orderButton) {
                     orderButton.disabled = false;
                     orderButton.style.opacity = "1";
                     orderButton.innerHTML = originalText;
                 }
+                showPaymentError(data.error || "Payment failed. Please try again.");
             }
         })
-        .catch(err => {
-            showPaymentError("Network error. Please check your connection and try again.");
+        .catch(() => {
             if (orderButton) {
                 orderButton.disabled = false;
                 orderButton.style.opacity = "1";
                 orderButton.innerHTML = originalText;
             }
+            showPaymentError("Network error. Please try again.");
         });
+    };
+
+    if ((!payload.latitude || !payload.longitude) && navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                payload.latitude = String(pos.coords.latitude);
+                payload.longitude = String(pos.coords.longitude);
+                const latEl = document.getElementById('userLatitude');
+                const lngEl = document.getElementById('userLongitude');
+                if (latEl) latEl.value = payload.latitude;
+                if (lngEl) lngEl.value = payload.longitude;
+                sendCheckoutRequest();
+            },
+            () => {
+                sendCheckoutRequest();
+            },
+            { enableHighAccuracy: false, timeout: 2500, maximumAge: 60000 }
+        );
+        return;
+    }
+
+    sendCheckoutRequest();
 }
 
 function getLiveGpsLocation(isAuto = false) {

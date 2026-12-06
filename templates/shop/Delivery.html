@@ -9,7 +9,7 @@
     <meta name="description" content="Khamkar Dairy Delivery Partner Portal — manage deliveries, track orders, and view earnings.">
 
     <!-- CSS -->
-    <link rel="stylesheet" href="{% static 'css/Delivery.css' %}">
+    <link rel="stylesheet" href="{% static 'css/Delivery.css' %}?v=20261206">
 
     <!-- Leaflet CSS & JS for Live Route Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -52,6 +52,13 @@
                     <span class="nav-item-icon">📊</span>
                     Dashboard
                 </a>
+                <a href="#incoming_orders" class="nav-item" data-view="incoming_orders">
+                    <span class="nav-item-icon">🛒</span>
+                    Orders
+                    {% if pending_count > 0 %}
+                    <span class="nav-badge" id="sidebarIncomingOrdersBadge">{{ pending_count }}</span>
+                    {% endif %}
+                </a>
                 <a href="#orders" class="nav-item" data-view="orders">
                     <span class="nav-item-icon">📦</span>
                     My Orders
@@ -74,14 +81,6 @@
                 <a href="javascript:void(0)" class="nav-item sos-nav-item" onclick="openSOSModal()">
                     <span class="nav-item-icon">🚨</span>
                     Depot SOS Help
-                </a>
-                <a href="{% url 'profile' %}" class="nav-item">
-                    <span class="nav-item-icon">👤</span>
-                    Profile
-                </a>
-                <a href="{% url 'contact' %}" class="nav-item">
-                    <span class="nav-item-icon">❓</span>
-                    Help & Support
                 </a>
                 <a href="{% url 'home' %}" class="nav-item">
                     <span class="nav-item-icon">🏠</span>
@@ -243,14 +242,14 @@
                         <div class="kpi-stat-card" onclick="switchView('earnings')">
                             <div class="kpi-icon-box collection">₹</div>
                             <div class="kpi-stat-info">
-                                <div class="kpi-stat-value">₹{{ total_collection }}</div>
+                                <div class="kpi-stat-value" id="kpiTodayCollection">₹{{ total_collection }}</div>
                                 <div class="kpi-stat-label">Today's Collection</div>
                             </div>
                         </div>
                         <div class="kpi-stat-card" onclick="switchView('location')">
                             <div class="kpi-icon-box distance">🏃</div>
                             <div class="kpi-stat-info">
-                                <div class="kpi-stat-value">{{ total_distance }} km</div>
+                                <div class="kpi-stat-value" id="kpiTotalDistance">{{ total_distance }} km</div>
                                 <div class="kpi-stat-label">Total Distance</div>
                             </div>
                         </div>
@@ -353,6 +352,34 @@
 
 
                 <!-- ============================================
+                     1B. ORDERS VIEW (VIEW: INCOMING_ORDERS)
+                     ============================================ -->
+                <section class="delivery-view-section" id="view-incoming_orders">
+                    <div class="section-view-header">
+                        <div class="section-title-group">
+                            <h2>Incoming &amp; Active Orders</h2>
+                            <p>Accept 1 order at a time, track progress, collect payment, and confirm delivery</p>
+                        </div>
+                        <button class="refresh-orders-btn" onclick="fetchPriorityOrders(true)" title="Check for incoming orders">
+                            🔄 Refresh Orders
+                        </button>
+                    </div>
+
+                    <!-- Active Delivery 4-Step Workspace (Shown when Delivery Boy has an active order) -->
+                    <div id="activeDeliveryWorkspace" style="margin-bottom:24px;">
+                        <div class="dashboard-card" style="padding:36px 20px; text-align:center;">
+                            <div style="font-size:40px; margin-bottom:10px;">🛵</div>
+                            <h3 style="margin:0 0 6px; font-size:18px; color:#0f172a;">No Active Delivery Right Now</h3>
+                            <p style="margin:0 0 16px; font-size:13.5px; color:#64748b;">Take an order from the Dashboard to start delivering.</p>
+                            <button type="button" class="take-order-btn" style="display:inline-flex; align-items:center; gap:6px; padding:10px 20px;" onclick="switchView('dashboard')">
+                                📊 Go to Dashboard
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+
+                <!-- ============================================
                      2. MY ORDERS VIEW (VIEW: ORDERS)
                      ============================================ -->
                 <section class="delivery-view-section" id="view-orders">
@@ -403,16 +430,24 @@
                             </button>
                         </div>
 
-                        <div class="orders-search">
-                            <span class="orders-search-icon">🔍</span>
-                            <input type="text" id="orderSearchInput" placeholder="Search customer, phone, or Order ID...">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <div class="delivery-date-presets" style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <button type="button" class="delivery-date-btn active" data-range="all" onclick="setDeliveryDatePreset('all', this)" style="padding:6px 11px; border-radius:8px; border:1px solid #078046; background:#078046; color:#fff; font-size:12px; font-weight:700; cursor:pointer;">All Dates</button>
+                                <button type="button" class="delivery-date-btn" data-range="today" onclick="setDeliveryDatePreset('today', this)" style="padding:6px 11px; border-radius:8px; border:1px solid #d1d5db; background:#fff; color:#374151; font-size:12px; font-weight:600; cursor:pointer;">Today</button>
+                                <button type="button" class="delivery-date-btn" data-range="yesterday" onclick="setDeliveryDatePreset('yesterday', this)" style="padding:6px 11px; border-radius:8px; border:1px solid #d1d5db; background:#fff; color:#374151; font-size:12px; font-weight:600; cursor:pointer;">Yesterday</button>
+                                <button type="button" class="delivery-date-btn" data-range="7days" onclick="setDeliveryDatePreset('7days', this)" style="padding:6px 11px; border-radius:8px; border:1px solid #d1d5db; background:#fff; color:#374151; font-size:12px; font-weight:600; cursor:pointer;">Last 7 Days</button>
+                            </div>
+                            <input type="date" id="deliveryOrderDateFilter" onchange="onDeliveryDatePickerChange(this.value)" title="Filter by specific date" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px; color:#374151; background:#fff;">
+                            <div class="orders-search">
+                                <span class="orders-search-icon">🔍</span>
+                                <input type="text" id="orderSearchInput" placeholder="Search customer, phone, or Order ID...">
+                            </div>
                         </div>
                     </div>
 
                     <!-- Orders Table -->
                     <div class="orders-table-card">
                         <div class="orders-table-wrapper">
-                            {% if orders %}
                             <table class="orders-table">
                                 <thead>
                                     <tr>
@@ -425,13 +460,20 @@
                                         <th>Amount</th>
                                         <th>Slot</th>
                                         <th>Status</th>
-                                        <th>Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody id="ordersTableBody">
                                     {% for order in orders %}
+                                    {% ifchanged order.created_at|date:"Y-m-d" %}
+                                    <tr class="delivery-date-group" data-order-date="{{ order.created_at|date:'Y-m-d' }}">
+                                        <td colspan="9" style="background:#f0fdf4; color:#065f46; font-weight:800; font-size:13px; padding:10px 14px; border-top:2px solid #bbf7d0; border-bottom:1px solid #bbf7d0;">
+                                            📅 {{ order.created_at|date:"l, d M Y" }}
+                                        </td>
+                                    </tr>
+                                    {% endifchanged %}
                                     <tr class="order-row"
                                         data-order-id="{{ order.order_id }}"
+                                        data-order-date="{{ order.created_at|date:'Y-m-d' }}"
                                         data-status="{{ order.status }}"
                                         data-slot-val="{{ order.delivery_slot|default:'anytime' }}"
                                         data-name="{{ order.customer_name }}"
@@ -473,32 +515,14 @@
                                         </td>
                                         <td class="order-slot">{{ order.get_delivery_slot_display }}</td>
                                         <td class="status-cell">
-                                            <div class="status-select-wrap">
-                                                <select class="status-select-dropdown status-{{ order.status }}" onchange="updateDeliveryStatus('{{ order.order_id }}', this.value, this)" title="Change Order Status">
-                                                    <option value="out_for_delivery" {% if order.status == 'out_for_delivery' %}selected{% endif %}>🛵 Out for Delivery</option>
-                                                    <option value="delivered" {% if order.status == 'delivered' %}selected{% endif %}>✅ Delivered</option>
-                                                    <option value="cancelled" {% if order.status == 'cancelled' %}selected{% endif %}>❌ Cancelled</option>
-                                                </select>
-                                            </div>
-                                        </td>
-                                        <td class="action-cell">
-                                            {% if order.status == 'out_for_delivery' %}
-                                            <button class="quick-deliver-btn" onclick="updateDeliveryStatus('{{ order.order_id }}', 'delivered')" title="Mark as Delivered">✅ Deliver</button>
-                                            {% endif %}
-                                            <button class="view-btn" onclick="openOrderModal('{{ order.order_id }}')">View</button>
-                                            {% if not order.is_prepaid %}
-                                            <button class="nav-icon-btn qr" title="Doorstep UPI QR" onclick="showDoorstepQR('{{ order.order_id }}', '{{ order.customer_name }}', '{{ order.total_amount }}')">📲</button>
-                                            {% endif %}
-                                            {% if not order.has_live_location %}
-                                            <button class="nav-icon-btn" title="Request Live GPS on WhatsApp" onclick="requestCustomerLiveLocation('{{ order.customer_phone }}', '{{ order.customer_name }}', '{{ order.order_id }}')" style="background:#fef3c7; color:#b45309;">📍</button>
-                                            {% endif %}
-                                            <button class="nav-icon-btn whatsapp" title="WhatsApp Message" onclick="sendWhatsAppAlert('{{ order.customer_phone }}', '{{ order.customer_name }}', '{{ order.order_id }}', '{{ order.total_amount }}')">💬</button>
-                                            <a href="{{ order.maps_navigation_url }}" target="_blank" class="nav-icon-btn" title="Maps Navigation">🚀</a>
+                                            <span class="status-badge status-{{ order.status }}" style="display:inline-block; padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700;">
+                                                {{ order.get_status_display }}
+                                            </span>
                                         </td>
                                     </tr>
                                     {% empty %}
                                     <tr id="noOrdersTakenRow">
-                                        <td colspan="10" style="text-align: center; padding: 45px 20px;">
+                                        <td colspan="9" style="text-align: center; padding: 45px 20px;">
                                             <div class="empty-state">
                                                 <div class="empty-state-icon" style="font-size: 40px; margin-bottom: 8px;">🛵</div>
                                                 <h3 style="font-size: 18px; margin-bottom: 6px;">No Orders in My Orders Yet</h3>
@@ -511,7 +535,7 @@
                                     </tr>
                                     {% endfor %}
                                     <tr id="emptyStateRow" style="display:none;">
-                                        <td colspan="10">
+                                        <td colspan="9">
                                             <div class="empty-state">
                                                 <div class="empty-state-icon">🔍</div>
                                                 <h3>No matching orders found</h3>
@@ -521,13 +545,6 @@
                                     </tr>
                                 </tbody>
                             </table>
-                            {% else %}
-                            <div class="empty-state">
-                                <div class="empty-state-icon">🛵</div>
-                                <h3>No Orders Found</h3>
-                                <p>There are no delivery orders assigned yet.</p>
-                            </div>
-                            {% endif %}
                         </div>
                     </div>
                 </section>
@@ -943,7 +960,10 @@
     <div id="toastContainer" class="toast-container"></div>
 
     <!-- JavaScript -->
-    <script src="{% static 'js/Delivery.js' %}?v=20261205"></script>
+    <script>
+        window.INITIAL_ACTIVE_DELIVERY_ORDER = {{ my_active_order_json|safe }};
+    </script>
+    <script src="{% static 'js/Delivery.js' %}?v=20261206l"></script>
 </body>
 
 </html>

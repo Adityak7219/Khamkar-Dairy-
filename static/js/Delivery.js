@@ -374,7 +374,7 @@ function filterBySlot(slotName) {
 
 // ── VIEW ROUTING ──
 function switchView(viewName, filterName = null) {
-    const validViews = ['dashboard', 'orders', 'earnings', 'location'];
+    const validViews = ['dashboard', 'incoming_orders', 'orders', 'earnings', 'location'];
     if (!validViews.includes(viewName)) {
         viewName = 'dashboard';
     }
@@ -410,6 +410,9 @@ function switchView(viewName, filterName = null) {
         if (viewName === 'dashboard') {
             heading.textContent = 'Delivery Boy Panel';
             subtitle.textContent = 'Delivering Freshness to Your Home';
+        } else if (viewName === 'incoming_orders') {
+            heading.textContent = 'Orders';
+            subtitle.textContent = 'Accept and deliver incoming customer orders';
         } else if (viewName === 'orders') {
             heading.textContent = 'My Orders';
             subtitle.textContent = 'Track and view customer delivery orders';
@@ -435,6 +438,12 @@ function switchView(viewName, filterName = null) {
 
     if (viewName === 'location') {
         setTimeout(renderDeliveryRouteMap, 200);
+    }
+
+    if (viewName === 'incoming_orders') {
+        setTimeout(() => {
+            if (activeOrderMiniMap) activeOrderMiniMap.invalidateSize();
+        }, 200);
     }
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -468,10 +477,9 @@ function renderDeliveryRouteMap() {
             scrollWheelZoom: true
         }).setView([16.8524, 74.5815], 13);
 
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-            attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>',
-            subdomains: 'abcd',
-            maxZoom: 20
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles &copy; Esri',
+            maxZoom: 19
         }).addTo(routeMap);
     } else {
         routeMap.invalidateSize();
@@ -495,6 +503,8 @@ function renderDeliveryRouteMap() {
     routeMarkers.push(storeMarker);
 
     const bounds = L.latLngBounds([storeLatLng]);
+    const customerBounds = L.latLngBounds([]);
+    let hasExactGpsStops = false;
     const stopElements = document.querySelectorAll('.stops-items .stop-item');
     let hasValidStops = false;
 
@@ -513,6 +523,8 @@ function renderDeliveryRouteMap() {
         if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
             stopLatLng = [lat, lng];
             isExactGps = true;
+            hasExactGpsStops = true;
+            customerBounds.extend(stopLatLng);
         } else {
             // Visual spread around Sangli center
             const offsetLat = 16.8524 + ((index % 5) - 2) * 0.007;
@@ -553,19 +565,91 @@ function renderDeliveryRouteMap() {
         hasValidStops = true;
     });
 
-    if (hasValidStops) {
-        routeMap.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 });
+    if (hasExactGpsStops) {
+        routeMap.fitBounds(customerBounds, { padding: [50, 50], maxZoom: 15 });
+    } else if (hasValidStops) {
+        routeMap.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
     }
 }
 
+
+let currentDeliveryDateRange = 'all';
+
+function formatDeliveryYMD(dateObj) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function setDeliveryDatePreset(range, btn) {
+    currentDeliveryDateRange = range;
+    const picker = document.getElementById('deliveryOrderDateFilter');
+    if (picker) picker.value = '';
+
+    document.querySelectorAll('.delivery-date-btn').forEach(b => {
+        b.classList.remove('active');
+        b.style.background = '#fff';
+        b.style.color = '#374151';
+        b.style.borderColor = '#d1d5db';
+        b.style.fontWeight = '600';
+    });
+    if (btn) {
+        btn.classList.add('active');
+        btn.style.background = '#078046';
+        btn.style.color = '#fff';
+        btn.style.borderColor = '#078046';
+        btn.style.fontWeight = '700';
+    }
+
+    const activeTab = document.querySelector('.filter-tab.active');
+    const statusFilter = activeTab ? activeTab.dataset.filter : 'all';
+    const searchInput = document.getElementById('orderSearchInput');
+    const query = searchInput ? searchInput.value.trim().toLowerCase() : '';
+    applyFilters(statusFilter, query, typeof currentActiveSlot !== 'undefined' ? currentActiveSlot : 'all');
+}
+
+function onDeliveryDatePickerChange(dateStr) {
+    currentDeliveryDateRange = dateStr ? `exact:${dateStr}` : 'all';
+    document.querySelectorAll('.delivery-date-btn').forEach(b => {
+        b.classList.remove('active');
+        b.style.background = '#fff';
+        b.style.color = '#374151';
+        b.style.borderColor = '#d1d5db';
+        b.style.fontWeight = '600';
+    });
+    if (!dateStr) {
+        const allBtn = document.querySelector('.delivery-date-btn[data-range="all"]');
+        if (allBtn) setDeliveryDatePreset('all', allBtn);
+        return;
+    }
+
+    const activeTab = document.querySelector('.filter-tab.active');
+    const statusFilter = activeTab ? activeTab.dataset.filter : 'all';
+    const searchInput = document.getElementById('orderSearchInput');
+    const query = searchInput ? searchInput.value.trim().toLowerCase() : '';
+    applyFilters(statusFilter, query, typeof currentActiveSlot !== 'undefined' ? currentActiveSlot : 'all');
+}
 
 // ── FILTER APPLICATION ENGINE ──
 function applyFilters(statusFilter, searchQuery, slotFilter = 'all') {
     let visibleCount = 0;
     const orderRows = document.querySelectorAll('.order-row');
+    const groupRows = document.querySelectorAll('.delivery-date-group');
+
+    const now = new Date();
+    const todayStr = formatDeliveryYMD(now);
+    const yest = new Date(now);
+    yest.setDate(yest.getDate() - 1);
+    const yestStr = formatDeliveryYMD(yest);
+    const sevenAgo = new Date(now);
+    sevenAgo.setDate(sevenAgo.getDate() - 6);
+    const sevenAgoStr = formatDeliveryYMD(sevenAgo);
+    const visibleDates = new Set();
 
     orderRows.forEach(function (row) {
         const rowStatus = row.dataset.status;
+        const rowDate = row.dataset.orderDate || '';
         const rowSlot = (row.dataset.slotVal || '').toLowerCase();
         const rowName = (row.dataset.name || '').toLowerCase();
         const rowOrderId = (row.dataset.orderId || '').toLowerCase();
@@ -590,6 +674,17 @@ function applyFilters(statusFilter, searchQuery, slotFilter = 'all') {
             slotMatch = rowSlot === slotFilter;
         }
 
+        let dateMatch = true;
+        if (currentDeliveryDateRange === 'today') {
+            dateMatch = rowDate === todayStr;
+        } else if (currentDeliveryDateRange === 'yesterday') {
+            dateMatch = rowDate === yestStr;
+        } else if (currentDeliveryDateRange === '7days') {
+            dateMatch = rowDate >= sevenAgoStr && rowDate <= todayStr;
+        } else if (currentDeliveryDateRange.startsWith('exact:')) {
+            dateMatch = rowDate === currentDeliveryDateRange.slice(6);
+        }
+
         let searchMatch = true;
         if (searchQuery) {
             searchMatch = rowName.includes(searchQuery) ||
@@ -598,12 +693,18 @@ function applyFilters(statusFilter, searchQuery, slotFilter = 'all') {
                           rowPhone.includes(searchQuery);
         }
 
-        if (statusMatch && slotMatch && searchMatch) {
+        if (statusMatch && slotMatch && dateMatch && searchMatch) {
             row.style.display = '';
             visibleCount++;
+            visibleDates.add(rowDate);
         } else {
             row.style.display = 'none';
         }
+    });
+
+    groupRows.forEach(function (gRow) {
+        const gDate = gRow.dataset.orderDate || '';
+        gRow.style.display = visibleDates.has(gDate) ? '' : 'none';
     });
 
     document.querySelectorAll('.active-order-item').forEach(card => {
@@ -661,7 +762,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // 4. View Init from URL Hash
     const hash = window.location.hash.replace('#', '');
-    if (hash && ['dashboard', 'orders', 'earnings', 'location'].includes(hash)) {
+    if (hash && ['dashboard', 'incoming_orders', 'orders', 'earnings', 'location'].includes(hash)) {
         switchView(hash);
     } else {
         switchView('dashboard');
@@ -938,31 +1039,28 @@ function updateDeliveryStatus(orderId, newStatus, selectEl = null) {
             }
             showToast(`✅ ${data.message}`, 'success');
 
-            // 1. Update row in table
-            const row = document.querySelector(`.order-row[data-order-id="${orderId}"]`);
+            // 1. Update row in My Orders table (or add it if not yet in table)
+            let row = document.querySelector(`.order-row[data-order-id="${orderId}"]`);
+            if (!row && currentActiveDeliveryOrder && currentActiveDeliveryOrder.order_id === orderId) {
+                currentActiveDeliveryOrder.status = newStatus;
+                addOrderToMyOrdersTable(currentActiveDeliveryOrder);
+                row = document.querySelector(`.order-row[data-order-id="${orderId}"]`);
+            }
             if (row) {
                 row.dataset.status = newStatus;
-                const sel = row.querySelector('.status-select-dropdown');
-                if (sel) {
-                    sel.value = newStatus;
-                    sel.className = `status-select-dropdown status-${newStatus}`;
+                const badge = row.querySelector('.status-badge');
+                if (badge) {
+                    badge.className = `status-badge status-${newStatus}`;
+                    badge.textContent = formatStatusDisplay(newStatus);
                 }
+            }
 
-                // Quick deliver button in action cell
-                const actionCell = row.querySelector('.action-cell');
-                if (actionCell) {
-                    const quickBtn = actionCell.querySelector('.quick-deliver-btn');
-                    if (newStatus === 'delivered' && quickBtn) {
-                        quickBtn.remove();
-                    } else if (newStatus === 'out_for_delivery' && !quickBtn) {
-                        const newBtn = document.createElement('button');
-                        newBtn.className = 'quick-deliver-btn';
-                        newBtn.title = 'Mark as Delivered';
-                        newBtn.innerHTML = '✅ Deliver';
-                        newBtn.onclick = () => updateDeliveryStatus(orderId, 'delivered');
-                        actionCell.insertBefore(newBtn, actionCell.firstChild);
-                    }
+            if (newStatus === 'delivered' || newStatus === 'cancelled') {
+                if (currentActiveDeliveryOrder && currentActiveDeliveryOrder.order_id === orderId) {
+                    currentActiveDeliveryOrder = null;
+                    renderActiveDeliveryWorkspace(null);
                 }
+                fetchPriorityOrders(false);
             }
 
             // 2. Update modal if open
@@ -997,26 +1095,52 @@ function refreshKPICounters() {
     let cancelled = 0;
     let total = 0;
 
+    let todayDelivered = 0;
+    let todayCancelled = 0;
+    let todayTotal = 0;
+    let todayCollection = 0;
+    const todayStr = formatDeliveryYMD(new Date());
+
     document.querySelectorAll('.order-row').forEach(row => {
         const st = row.dataset.status;
+        const rowDate = row.dataset.orderDate || '';
+        const amt = parseFloat(row.dataset.amount || '0') || 0;
+
         if (st !== 'cancelled') total++;
         if (st === 'pending' || st === 'confirmed') pending++;
         else if (st === 'out_for_delivery') out++;
         else if (st === 'delivered') delivered++;
         else if (st === 'cancelled') cancelled++;
+
+        if (rowDate === todayStr) {
+            todayTotal++;
+            if (st === 'delivered') {
+                todayDelivered++;
+                todayCollection += amt;
+            } else if (st === 'cancelled') {
+                todayCancelled++;
+            }
+        }
     });
+
+    const priorityBadge = document.getElementById('priorityOrdersBadge');
+    const availablePending = priorityBadge ? (parseInt(priorityBadge.textContent) || 0) : pending;
 
     const kpiTotal = document.getElementById('kpiTotalOrders');
     const kpiPending = document.getElementById('kpiPending');
     const kpiDelivered = document.getElementById('kpiDelivered');
     const kpiCancelled = document.getElementById('kpiCancelled');
+    const kpiCollection = document.getElementById('kpiTodayCollection');
+    const kpiDistance = document.getElementById('kpiTotalDistance');
     const notifBadge = document.getElementById('headerNotificationBadge');
 
-    if (kpiTotal) kpiTotal.textContent = total;
-    if (kpiPending) kpiPending.textContent = pending;
-    if (kpiDelivered) kpiDelivered.textContent = delivered;
-    if (kpiCancelled) kpiCancelled.textContent = cancelled;
-    if (notifBadge) notifBadge.textContent = pending;
+    if (kpiTotal) kpiTotal.textContent = todayTotal + availablePending;
+    if (kpiPending) kpiPending.textContent = availablePending;
+    if (kpiDelivered) kpiDelivered.textContent = todayDelivered;
+    if (kpiCancelled) kpiCancelled.textContent = todayCancelled;
+    if (kpiCollection) kpiCollection.textContent = '₹' + todayCollection.toFixed(2).replace(/\.00$/, '');
+    if (kpiDistance) kpiDistance.textContent = (todayDelivered * 2.5).toFixed(1) + ' km';
+    if (notifBadge) notifBadge.textContent = availablePending;
 
     document.querySelectorAll('.filter-tab').forEach(tab => {
         const countSpan = tab.querySelector('.count');
@@ -1124,10 +1248,14 @@ function takeOrder(orderId) {
                 badgeEl.textContent = `${newVal} Available`;
             }
 
-            // 3. Add order to "My Orders" table
+            // 3. Add order to "My Orders" table & open 4-card Active Delivery Workspace
             if (data.order) {
                 addOrderToMyOrdersTable(data.order);
+                currentActiveDeliveryOrder = data.order;
+                renderActiveDeliveryWorkspace(data.order);
+                switchView('incoming_orders');
             }
+            fetchPriorityOrders(false);
         } else {
             showToast(data.error || 'Failed to accept order.', 'error');
             // If already taken by someone else, remove it immediately from screen
@@ -1160,10 +1288,10 @@ function addOrderToMyOrdersTable(order) {
     let existingRow = document.querySelector(`.order-row[data-order-id="${order.order_id}"]`);
     if (existingRow) {
         existingRow.dataset.status = order.status;
-        const sel = existingRow.querySelector('.status-select-dropdown');
-        if (sel) {
-            sel.value = order.status;
-            sel.className = `status-select-dropdown status-${order.status}`;
+        const badge = existingRow.querySelector('.status-badge');
+        if (badge) {
+            badge.className = `status-badge status-${order.status}`;
+            badge.textContent = order.status === 'delivered' ? 'Delivered' : (order.status === 'cancelled' ? 'Cancelled' : 'Out for Delivery');
         }
         return;
     }
@@ -1171,7 +1299,9 @@ function addOrderToMyOrdersTable(order) {
     const rowCount = tbody.querySelectorAll('.order-row').length + 1;
     const tr = document.createElement('tr');
     tr.className = 'order-row';
+    const orderDateYMD = order.created_date || formatDeliveryYMD(new Date());
     tr.dataset.orderId = order.order_id;
+    tr.dataset.orderDate = orderDateYMD;
     tr.dataset.status = order.status;
     tr.dataset.slotVal = order.delivery_slot || 'anytime';
     tr.dataset.name = order.customer_name || '';
@@ -1206,25 +1336,25 @@ function addOrderToMyOrdersTable(order) {
         </td>
         <td class="order-slot">${order.slot_display || 'Standard'}</td>
         <td class="status-cell">
-            <div class="status-select-wrap">
-                <select class="status-select-dropdown status-${order.status}" onchange="updateDeliveryStatus('${order.order_id}', this.value, this)" title="Change Order Status">
-                    <option value="out_for_delivery" selected>🛵 Out for Delivery</option>
-                    <option value="delivered">✅ Delivered</option>
-                    <option value="cancelled">❌ Cancelled</option>
-                </select>
-            </div>
-        </td>
-        <td class="action-cell">
-            <button class="quick-deliver-btn" onclick="updateDeliveryStatus('${order.order_id}', 'delivered')" title="Mark as Delivered">✅ Deliver</button>
-            <button class="view-btn" onclick="openOrderModal('${order.order_id}')">View</button>
-            ${!order.is_prepaid ? `<button class="nav-icon-btn qr" title="Doorstep UPI QR" onclick="showDoorstepQR('${order.order_id}', '${order.customer_name}', '${order.total_amount}')">📲</button>` : ''}
-            ${!order.has_live_location ? `<button class="nav-icon-btn" title="Request Live GPS on WhatsApp" onclick="requestCustomerLiveLocation('${order.customer_phone}', '${order.customer_name}', '${order.order_id}')" style="background:#fef3c7; color:#b45309;">📍</button>` : ''}
-            <button class="nav-icon-btn whatsapp" title="WhatsApp Message" onclick="sendWhatsAppAlert('${order.customer_phone}', '${order.customer_name}', '${order.order_id}', '${order.total_amount}')">💬</button>
-            <a href="${order.maps_navigation_url}" target="_blank" class="nav-icon-btn" title="Maps Navigation">🚀</a>
+            <span class="status-badge status-${order.status}" style="display:inline-block; padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700;">
+                ${order.status === 'delivered' ? 'Delivered' : (order.status === 'cancelled' ? 'Cancelled' : 'Out for Delivery')}
+            </span>
         </td>
     `;
 
-    tbody.insertBefore(tr, tbody.firstChild);
+    let dateGroupRow = tbody.querySelector(`.delivery-date-group[data-order-date="${orderDateYMD}"]`);
+    if (!dateGroupRow) {
+        dateGroupRow = document.createElement('tr');
+        dateGroupRow.className = 'delivery-date-group';
+        dateGroupRow.dataset.orderDate = orderDateYMD;
+        const dObj = new Date(orderDateYMD + 'T00:00:00');
+        const dateLabel = isNaN(dObj.getTime())
+            ? orderDateYMD
+            : dObj.toLocaleDateString('en-US', { weekday: 'long', day: '2-digit', month: 'short', year: 'numeric' });
+        dateGroupRow.innerHTML = `<td colspan="9" style="background:#f0fdf4; color:#065f46; font-weight:800; font-size:13px; padding:10px 14px; border-top:2px solid #bbf7d0; border-bottom:1px solid #bbf7d0;">📅 ${dateLabel}</td>`;
+        tbody.insertBefore(dateGroupRow, tbody.firstChild);
+    }
+    dateGroupRow.after(tr);
 
     // Update KPI counters
     refreshKPICounters();
@@ -1294,6 +1424,8 @@ function fetchPriorityOrders(isManual = false) {
                 let actionBtnHtml = '';
                 if (order.can_take) {
                     actionBtnHtml = `<button class="take-order-btn" onclick="takeOrder('${order.order_id}')">🛵 Take Order</button>`;
+                } else if (data.has_active_order) {
+                    actionBtnHtml = `<button class="take-order-btn" disabled style="background:#e5e7eb; color:#6b7280; cursor:not-allowed;" title="Deliver your active order first">🔒 Active Order Running</button>`;
                 } else if (order.is_my_order && order.status === 'out_for_delivery') {
                     actionBtnHtml = `<button class="complete-order-btn" onclick="completeOrder('${order.order_id}')">✅ Delivered</button>`;
                 } else if (order.status === 'delivered') {
@@ -1338,6 +1470,38 @@ function fetchPriorityOrders(isManual = false) {
             });
 
             listEl.innerHTML = html;
+
+            const incomingListEl = document.getElementById('incomingOrdersList');
+            if (incomingListEl) {
+                incomingListEl.innerHTML = html;
+            }
+            const incomingBadge = document.getElementById('incomingOrdersBadge');
+            if (incomingBadge) {
+                incomingBadge.textContent = `${data.pending_count} Available`;
+            }
+            const sidebarIncomingBadge = document.getElementById('sidebarIncomingOrdersBadge');
+            if (sidebarIncomingBadge) {
+                sidebarIncomingBadge.textContent = data.pending_count;
+                sidebarIncomingBadge.style.display = data.pending_count > 0 ? '' : 'none';
+            }
+
+            // Keep active delivery workspace & single-order lock synced
+            const lockBanner = document.getElementById('activeOrderLockBanner');
+            const lockText = document.getElementById('activeOrderLockText');
+            if (data.has_active_order && data.my_active_order) {
+                if (!currentActiveDeliveryOrder || currentActiveDeliveryOrder.order_id !== data.my_active_order.order_id) {
+                    currentActiveDeliveryOrder = data.my_active_order;
+                    renderActiveDeliveryWorkspace(data.my_active_order);
+                }
+                if (lockBanner) lockBanner.style.display = 'flex';
+                if (lockText) lockText.textContent = `🔒 Order #${data.my_active_order.order_id} is active. Deliver it first before taking another order.`;
+            } else {
+                if (currentActiveDeliveryOrder) {
+                    currentActiveDeliveryOrder = null;
+                    renderActiveDeliveryWorkspace(null);
+                }
+                if (lockBanner) lockBanner.style.display = 'none';
+            }
         }
     })
     .catch(err => {
@@ -1349,4 +1513,284 @@ function fetchPriorityOrders(isManual = false) {
 setInterval(() => {
     fetchPriorityOrders(false);
 }, 4000);
+
+
+// =============================================
+// 4-CARD ACTIVE DELIVERY WORKSPACE (SINGLE-ORDER LOCK)
+// =============================================
+
+let currentActiveDeliveryOrder = window.INITIAL_ACTIVE_DELIVERY_ORDER || null;
+let activeOrderMiniMap = null;
+let activeDeliveryStep = 1; // 1: Accepted, 2: Reached Location, 3: Out for Delivery
+
+function escapeDeliveryHtml(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function setActiveDeliveryStep(stepNum) {
+    activeDeliveryStep = stepNum;
+    if (currentActiveDeliveryOrder) {
+        renderActiveDeliveryWorkspace(currentActiveDeliveryOrder);
+    }
+    if (stepNum === 2) {
+        showToast('📍 Marked: Reached Customer Location', 'info');
+    } else if (stepNum === 3) {
+        showToast('🛵 Marked: Out for Delivery (Handing over)', 'info');
+    }
+}
+
+function renderActiveDeliveryWorkspace(order) {
+    const wrap = document.getElementById('activeDeliveryWorkspace');
+    if (!wrap) return;
+
+    if (!order) {
+        if (activeOrderMiniMap) {
+            activeOrderMiniMap.remove();
+            activeOrderMiniMap = null;
+        }
+        wrap.style.display = 'block';
+        wrap.innerHTML = `
+            <div class="dashboard-card" style="padding:36px 20px; text-align:center;">
+                <div style="font-size:40px; margin-bottom:10px;">🛵</div>
+                <h3 style="margin:0 0 6px; font-size:18px; color:#0f172a;">No Active Delivery Right Now</h3>
+                <p style="margin:0 0 16px; font-size:13.5px; color:#64748b;">Take an order from the Dashboard to start delivering.</p>
+                <button type="button" class="take-order-btn" style="display:inline-flex; align-items:center; gap:6px; padding:10px 20px;" onclick="switchView('dashboard')">
+                    📊 Go to Dashboard
+                </button>
+            </div>
+        `;
+        return;
+    }
+
+    const items = Array.isArray(order.items) && order.items.length > 0
+        ? order.items
+        : [{ name: order.items_summary || 'Dairy Order Pack', qty: 1, label: 'Pack', total: order.total_amount }];
+
+    const itemsHtml = items.map(it => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px dashed #e5e7eb; font-size:13px;">
+            <span style="font-weight:600; color:#1f2937;">🥛 ${escapeDeliveryHtml(it.name)}</span>
+            <span style="color:#4b5563; font-weight:700;">${escapeDeliveryHtml(it.qty)} × ${escapeDeliveryHtml(it.label || 'Unit')}</span>
+        </div>
+    `).join('');
+
+    const paymentSectionHtml = order.is_prepaid
+        ? `<div style="background:#ecfdf5; border:1.5px solid #a7f3d0; color:#065f46; padding:14px; border-radius:12px; font-weight:700; font-size:13.5px; margin-bottom:14px;">
+               <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+                   <span>🔒 Payment Locked: Online / Prepaid</span>
+                   <span style="background:#078046; color:#fff; font-size:11px; padding:2px 8px; border-radius:999px;">PAID</span>
+               </div>
+               <div style="font-size:12.5px; font-weight:600; color:#047857;">
+                   ✅ ${escapeDeliveryHtml(order.payment_display || 'Paid Online')} — ₹${escapeDeliveryHtml(order.total_amount)} (Do not collect cash)
+               </div>
+           </div>`
+        : `<div style="background:#fffbeb; border:1.5px solid #fcd34d; color:#92400e; padding:14px; border-radius:12px; margin-bottom:14px;">
+               <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; font-weight:800; font-size:13.5px;">
+                   <span>🔒 Payment Locked: Cash on Delivery</span>
+                   <span style="background:#d97706; color:#fff; font-size:11px; padding:2px 8px; border-radius:999px;">COD</span>
+               </div>
+               <label style="display:flex; align-items:center; justify-content:space-between; padding:10px 12px; border:1px solid #fde68a; background:#fff; border-radius:10px; font-size:13.5px; font-weight:700; color:#78350f; cursor:not-allowed;">
+                   <span style="display:flex; align-items:center; gap:8px;">
+                       <input type="radio" name="activePayMode" value="cash" checked disabled style="accent-color:#d97706;">
+                       💵 Collect Cash (COD)
+                   </span>
+                   <span style="font-weight:800; color:#b45309;">₹${escapeDeliveryHtml(order.total_amount)}</span>
+               </label>
+           </div>`;
+
+    wrap.style.display = 'block';
+    wrap.innerHTML = `
+        <style>
+            .active-delivery-grid {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 18px;
+            }
+            @media (max-width: 900px) {
+                .active-delivery-grid { grid-template-columns: 1fr; }
+            }
+            .active-flow-card {
+                background: #ffffff;
+                border: 1px solid #e2e8f0;
+                border-radius: 16px;
+                padding: 20px;
+                box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+                display: flex;
+                flex-direction: column;
+                justify-content: space-between;
+            }
+            .flow-card-head {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding-bottom: 12px;
+                margin-bottom: 14px;
+                border-bottom: 1px solid #f1f5f9;
+            }
+            .flow-card-head h4 {
+                margin: 0;
+                font-size: 15.5px;
+                font-weight: 800;
+                color: #0f172a;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            .flow-step-badge {
+                font-size: 11px;
+                font-weight: 700;
+                padding: 3px 9px;
+                border-radius: 999px;
+                background: #ecfdf5;
+                color: #047857;
+            }
+        </style>
+        <div class="active-delivery-grid">
+
+            <!-- 1. ORDER DETAILS CARD -->
+            <div class="active-flow-card">
+                <div>
+                    <div class="flow-card-head">
+                        <h4><span>📦</span> Order Details</h4>
+                        <span class="flow-step-badge">✓ Accepted</span>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                        <div>
+                            <small style="color:#64748b; font-weight:600;">Order ID</small>
+                            <div style="font-size:19px; font-weight:800; color:#0f172a;">#${escapeDeliveryHtml(order.order_id)}</div>
+                        </div>
+                        <span class="slot-badge-mini">${escapeDeliveryHtml(order.slot_display || 'Standard')}</span>
+                    </div>
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px; margin-bottom:14px;">
+                        <div style="font-weight:800; font-size:15px; color:#0f172a; margin-bottom:4px;">${escapeDeliveryHtml(order.customer_name)}</div>
+                        <div style="font-size:13px; color:#334155; margin-bottom:3px;">📞 ${escapeDeliveryHtml(order.customer_phone)}</div>
+                        <div style="font-size:12.5px; color:#64748b; line-height:1.4;">📍 ${escapeDeliveryHtml(order.customer_address)}</div>
+                    </div>
+                    <div style="margin-bottom:14px;">
+                        <div style="font-size:11.5px; font-weight:800; color:#64748b; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:6px;">Order Items</div>
+                        ${itemsHtml}
+                    </div>
+                </div>
+                <div>
+                    <div style="background:linear-gradient(135deg, #064e3b, #078046); color:#fff; padding:12px 16px; border-radius:12px; display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:15.5px; margin-bottom:12px;">
+                        <span>Total Amount</span>
+                        <span>₹${escapeDeliveryHtml(order.total_amount)}</span>
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                        <a href="tel:${escapeDeliveryHtml(order.customer_phone)}" style="text-align:center; text-decoration:none; background:#075334; color:#fff; padding:10px; border-radius:10px; font-weight:700; font-size:13px;">📞 Call Customer</a>
+                        <a href="${escapeDeliveryHtml(order.maps_navigation_url)}" target="_blank" style="text-align:center; text-decoration:none; background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0; padding:10px; border-radius:10px; font-weight:700; font-size:13px;">📍 View on Map</a>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. CUSTOMER LOCATION CARD -->
+            <div class="active-flow-card">
+                <div>
+                    <div class="flow-card-head">
+                        <h4><span>📍</span> Customer Location</h4>
+                        <span class="flow-step-badge">${order.has_live_location ? '🎯 Live GPS' : '📝 Address'}</span>
+                    </div>
+                    <div id="activeOrderMiniMap" style="width:100%; height:190px; border-radius:12px; border:1px solid #e2e8f0; background:#f1f5f9; margin-bottom:12px; z-index:1;"></div>
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:11px 13px; margin-bottom:12px; font-size:13px; color:#334155; line-height:1.45;">
+                        <strong style="color:#0f172a; display:block; margin-bottom:2px;">Delivery Address</strong>
+                        ${escapeDeliveryHtml(order.customer_address)}
+                    </div>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    <a href="${escapeDeliveryHtml(order.maps_navigation_url)}" target="_blank" style="text-align:center; text-decoration:none; background:#078046; color:#fff; padding:11px; border-radius:10px; font-weight:700; font-size:13.5px;">🧭 Navigate with Google Maps</a>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                        <a href="tel:${escapeDeliveryHtml(order.customer_phone)}" style="text-align:center; text-decoration:none; background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0; padding:9px; border-radius:10px; font-weight:700; font-size:13px;">📞 Call</a>
+                        <button type="button" onclick="sendWhatsAppAlert('${escapeDeliveryHtml(order.customer_phone)}', '${escapeDeliveryHtml(order.customer_name)}', '${escapeDeliveryHtml(order.order_id)}', '${escapeDeliveryHtml(order.total_amount)}')" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:9px; border-radius:10px; font-weight:700; font-size:13px; cursor:pointer;">💬 WhatsApp</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3. DELIVERY PROGRESS CARD -->
+            <div class="active-flow-card">
+                <div>
+                    <div class="flow-card-head">
+                        <h4><span>🚚</span> Delivery Progress</h4>
+                        <span class="flow-step-badge">Step ${activeDeliveryStep} of 3</span>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px; position:relative;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; padding:11px 13px; border-radius:12px; background:#ecfdf5; border:1px solid #a7f3d0;">
+                            <div>
+                                <strong style="font-size:13.5px; color:#065f46;">Order Accepted</strong>
+                                <div style="font-size:11.5px; color:#047857;">Accepted at ${escapeDeliveryHtml(order.created_time || 'Now')}</div>
+                            </div>
+                            <span style="width:24px; height:24px; border-radius:50%; background:#078046; color:#fff; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:800;">✓</span>
+                        </div>
+                        <button type="button" onclick="setActiveDeliveryStep(2)" style="text-align:left; border:1.5px solid ${activeDeliveryStep >= 2 ? '#10b981' : '#e2e8f0'}; background:${activeDeliveryStep >= 2 ? '#ecfdf5' : '#fff'}; padding:11px 13px; border-radius:12px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; transition:all 0.2s;">
+                            <div>
+                                <strong style="font-size:13.5px; color:#0f172a;">Reached Customer Location</strong>
+                                <div style="font-size:11.5px; color:#64748b;">Tap when you arrive at customer doorstep</div>
+                            </div>
+                            <span style="width:24px; height:24px; border-radius:50%; background:${activeDeliveryStep >= 2 ? '#078046' : '#f1f5f9'}; color:${activeDeliveryStep >= 2 ? '#fff' : '#94a3b8'}; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:800;">${activeDeliveryStep >= 2 ? '✓' : '2'}</span>
+                        </button>
+                        <button type="button" onclick="setActiveDeliveryStep(3)" style="text-align:left; border:1.5px solid ${activeDeliveryStep >= 3 ? '#10b981' : '#e2e8f0'}; background:${activeDeliveryStep >= 3 ? '#ecfdf5' : '#fff'}; padding:11px 13px; border-radius:12px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; transition:all 0.2s;">
+                            <div>
+                                <strong style="font-size:13.5px; color:#0f172a;">Handing Over Order</strong>
+                                <div style="font-size:11.5px; color:#64748b;">Tap when delivering items to customer</div>
+                            </div>
+                            <span style="width:24px; height:24px; border-radius:50%; background:${activeDeliveryStep >= 3 ? '#078046' : '#f1f5f9'}; color:${activeDeliveryStep >= 3 ? '#fff' : '#94a3b8'}; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:800;">${activeDeliveryStep >= 3 ? '✓' : '3'}</span>
+                        </button>
+                    </div>
+                </div>
+                <button type="button" onclick="completeOrder('${escapeDeliveryHtml(order.order_id)}')" style="width:100%; background:#075334; color:#fff; border:none; padding:12px; border-radius:10px; font-weight:800; font-size:14px; cursor:pointer;">
+                    ✓ Mark as Delivered
+                </button>
+            </div>
+
+            <!-- 4. PAYMENT COLLECTION CARD -->
+            <div class="active-flow-card">
+                <div>
+                    <div class="flow-card-head">
+                        <h4><span>💳</span> Payment Collection</h4>
+                        <span class="flow-step-badge">${order.is_prepaid ? 'Paid' : 'Collect ₹' + escapeDeliveryHtml(order.total_amount)}</span>
+                    </div>
+                    <p style="margin:0 0 12px; font-size:13px; color:#64748b;">Verify payment mode and confirm delivery completion</p>
+                    ${paymentSectionHtml}
+                </div>
+                <button type="button" onclick="completeOrder('${escapeDeliveryHtml(order.order_id)}')" style="width:100%; background:#078046; color:#fff; border:none; padding:12px; border-radius:10px; font-weight:800; font-size:14px; cursor:pointer;">
+                    ✅ Confirm Delivery
+                </button>
+            </div>
+
+        </div>
+    `;
+
+    // Initialize mini Leaflet map if available
+    if (typeof L !== 'undefined') {
+        const mapEl = document.getElementById('activeOrderMiniMap');
+        if (mapEl) {
+            if (activeOrderMiniMap) {
+                activeOrderMiniMap.remove();
+                activeOrderMiniMap = null;
+            }
+            const lat = order.latitude ? parseFloat(order.latitude) : 16.8524;
+            const lng = order.longitude ? parseFloat(order.longitude) : 74.5815;
+            activeOrderMiniMap = L.map('activeOrderMiniMap', { zoomControl: true, scrollWheelZoom: false }).setView([lat, lng], 15);
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+                attribution: 'Tiles &copy; Esri',
+                maxZoom: 19
+            }).addTo(activeOrderMiniMap);
+            L.marker([lat, lng]).addTo(activeOrderMiniMap).bindPopup(`<b>${escapeDeliveryHtml(order.customer_name)}</b>`).openPopup();
+            setTimeout(() => { if (activeOrderMiniMap) activeOrderMiniMap.invalidateSize(); }, 250);
+        }
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    if (currentActiveDeliveryOrder) {
+        renderActiveDeliveryWorkspace(currentActiveDeliveryOrder);
+    }
+    fetchPriorityOrders(false);
+    setInterval(() => {
+        fetchPriorityOrders(false);
+    }, 4000);
+});
 

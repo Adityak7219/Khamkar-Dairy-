@@ -1489,3 +1489,52 @@ footer {
     border-color: #087443;
     box-shadow: 0 0 0 2px rgba(8, 116, 67, 0.15);
 }
+
+/* ================= SETTINGS RESPONSIVE LAYOUT ================= */
+
+.settings-main-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+    margin-bottom: 24px;
+}
+
+.settings-form-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.settings-save-bar {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+}
+
+@media (max-width: 900px) {
+    .settings-main-grid {
+        grid-template-columns: 1fr;
+        gap: 16px;
+    }
+}
+
+@media (max-width: 600px) {
+    .settings-form-row {
+        grid-template-columns: 1fr;
+    }
+
+    #settings .admin-card-panel {
+        padding: 16px !important;
+        border-radius: 14px !important;
+    }
+
+    .settings-save-bar {
+        justify-content: stretch;
+    }
+
+    .settings-save-bar .save-btn {
+        width: 100%;
+        justify-content: center;
+    }
+}

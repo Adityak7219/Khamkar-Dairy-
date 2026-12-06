@@ -8,7 +8,7 @@
 
     <title>Dairy Store - Admin Panel</title>
 
-    <link rel="stylesheet" href="{% static 'css/admin.css' %}">
+    <link rel="stylesheet" href="{% static 'css/admin.css' %}?v=20261206">
     <style>
         .filter-chip {
             padding: 6px 14px;
@@ -636,17 +636,30 @@
                     <div class="product-toolbar" style="flex-wrap:wrap; gap:12px;">
                         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                             <h2 style="margin:0;">All Orders</h2>
-                            <span id="orderCountBadge" style="background:#e8f5ee; color:#075334; font-size:12px; font-weight:700; padding:4px 10px; border-radius:999px;">{{ all_orders|length }} orders</span>
+                            <span id="orderCountBadge"
+                                style="background:#e8f5ee; color:#075334; font-size:12px; font-weight:700; padding:4px 10px; border-radius:999px;">{{ all_orders|length }} orders</span>
                         </div>
 
                         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                             <div class="order-date-presets" style="display:flex; gap:6px; flex-wrap:wrap;">
-                                <button type="button" class="order-date-btn active" data-range="all" onclick="setOrderDatePreset('all', this)" style="padding:6px 12px; border-radius:8px; border:1px solid #078046; background:#078046; color:#fff; font-size:12px; font-weight:700; cursor:pointer;">All Dates</button>
-                                <button type="button" class="order-date-btn" data-range="today" onclick="setOrderDatePreset('today', this)" style="padding:6px 12px; border-radius:8px; border:1px solid #d1d5db; background:#fff; color:#374151; font-size:12px; font-weight:600; cursor:pointer;">Today</button>
-                                <button type="button" class="order-date-btn" data-range="yesterday" onclick="setOrderDatePreset('yesterday', this)" style="padding:6px 12px; border-radius:8px; border:1px solid #d1d5db; background:#fff; color:#374151; font-size:12px; font-weight:600; cursor:pointer;">Yesterday</button>
-                                <button type="button" class="order-date-btn" data-range="7days" onclick="setOrderDatePreset('7days', this)" style="padding:6px 12px; border-radius:8px; border:1px solid #d1d5db; background:#fff; color:#374151; font-size:12px; font-weight:600; cursor:pointer;">Last 7 Days</button>
+                                <button type="button" class="order-date-btn active" data-range="all"
+                                    onclick="setOrderDatePreset('all', this)"
+                                    style="padding:6px 12px; border-radius:8px; border:1px solid #078046; background:#078046; color:#fff; font-size:12px; font-weight:700; cursor:pointer;">All
+                                    Dates</button>
+                                <button type="button" class="order-date-btn" data-range="today"
+                                    onclick="setOrderDatePreset('today', this)"
+                                    style="padding:6px 12px; border-radius:8px; border:1px solid #d1d5db; background:#fff; color:#374151; font-size:12px; font-weight:600; cursor:pointer;">Today</button>
+                                <button type="button" class="order-date-btn" data-range="yesterday"
+                                    onclick="setOrderDatePreset('yesterday', this)"
+                                    style="padding:6px 12px; border-radius:8px; border:1px solid #d1d5db; background:#fff; color:#374151; font-size:12px; font-weight:600; cursor:pointer;">Yesterday</button>
+                                <button type="button" class="order-date-btn" data-range="7days"
+                                    onclick="setOrderDatePreset('7days', this)"
+                                    style="padding:6px 12px; border-radius:8px; border:1px solid #d1d5db; background:#fff; color:#374151; font-size:12px; font-weight:600; cursor:pointer;">Last
+                                    7 Days</button>
                             </div>
-                            <input type="date" id="orderDateFilter" onchange="onOrderDatePickerChange(this.value)" title="Filter by specific date" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px; color:#374151; background:#fff;">
+                            <input type="date" id="orderDateFilter" onchange="onOrderDatePickerChange(this.value)"
+                                title="Filter by specific date"
+                                style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px; color:#374151; background:#fff;">
                             <div class="product-search">
                                 <span>⌕</span>
                                 <input type="text" id="orderSearch" placeholder="Search orders...">
@@ -672,12 +685,14 @@
                                 {% for order in all_orders %}
                                 {% ifchanged order.created_at|date:"Y-m-d" %}
                                 <tr class="order-date-group" data-order-date="{{ order.created_at|date:'Y-m-d' }}">
-                                    <td colspan="8" style="background:#f0fdf4; color:#065f46; font-weight:800; font-size:13px; padding:10px 14px; border-top:2px solid #bbf7d0; border-bottom:1px solid #bbf7d0;">
+                                    <td colspan="8"
+                                        style="background:#f0fdf4; color:#065f46; font-weight:800; font-size:13px; padding:10px 14px; border-top:2px solid #bbf7d0; border-bottom:1px solid #bbf7d0;">
                                         📅 {{ order.created_at|date:"l, d M Y" }}
                                     </td>
                                 </tr>
                                 {% endifchanged %}
-                                <tr class="order-data-row" data-order-id="{{ order.id }}" data-order-date="{{ order.created_at|date:'Y-m-d' }}">
+                                <tr class="order-data-row" data-order-id="{{ order.id }}"
+                                    data-order-date="{{ order.created_at|date:'Y-m-d' }}">
                                     <td><strong>#{{ order.order_id }}</strong></td>
                                     <td>{{ order.user.get_full_name|default:order.user.username }}</td>
                                     <td>
@@ -1377,7 +1392,7 @@
                 </div>
 
                 <form id="storeSettingsForm" onsubmit="saveStoreSettings(event)">
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 24px;">
+                    <div class="settings-main-grid">
 
                         <!-- 1. GENERAL STORE INFO -->
                         <div class="admin-card-panel"
@@ -1400,8 +1415,7 @@
                                     style="width:100%; padding:9px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:14px; box-sizing:border-box;">
                             </div>
 
-                            <div class="form-row"
-                                style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
+                            <div class="form-row settings-form-row">
                                 <div class="form-group">
                                     <label
                                         style="display:block; font-size:13px; font-weight:600; color:#475569; margin-bottom:6px;">Contact
@@ -1450,8 +1464,7 @@
                                     applied at checkout</p>
                             </div>
 
-                            <div class="form-row"
-                                style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
+                            <div class="form-row settings-form-row">
                                 <div class="form-group">
                                     <label
                                         style="display:block; font-size:13px; font-weight:600; color:#475569; margin-bottom:6px;">Free
@@ -1606,7 +1619,7 @@
                     </div>
 
                     <!-- SAVE BUTTON BAR -->
-                    <div style="display:flex; justify-content:flex-end; gap:12px;">
+                    <div class="settings-save-bar">
                         <button type="submit" id="btnSaveStoreSettings" class="save-btn"
                             style="padding:12px 28px; font-size:15px; background:#078046; color:#fff; border:none; border-radius:8px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:8px;">
                             <span>💾 Save Store Settings</span>
