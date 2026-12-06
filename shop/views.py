@@ -1681,8 +1681,13 @@ def admin_api_orders(request):
             "email": o.user.email,
             "total_amount": str(o.total_amount),
             "status": o.status,
+            "status_display": o.get_status_display(),
             "payment_method": o.get_payment_method_display(),
             "created_at": o.created_at.strftime("%d %b %Y, %I:%M %p"),
+            "date_ymd": o.created_at.strftime("%Y-%m-%d"),
+            "date_label": o.created_at.strftime("%A, %d %b %Y"),
+            "date_short": o.created_at.strftime("%d %b %Y"),
+            "slot_display": o.get_delivery_slot_display(),
             "items": items,
         })
     return JsonResponse({"orders": data})

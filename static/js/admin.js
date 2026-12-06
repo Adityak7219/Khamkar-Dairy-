@@ -104,6 +104,9 @@ function showPage(pageId, button) {
     if ((pageId === "products" || pageId === "dashboard") && typeof syncProductsFromServer === "function") {
         syncProductsFromServer();
     }
+    if ((pageId === "orders" || pageId === "customers" || pageId === "dashboard") && typeof syncAdminLiveOverview === "function") {
+        syncAdminLiveOverview();
+    }
 }
 
 document.addEventListener("DOMContentLoaded", function () {
@@ -2075,19 +2078,201 @@ function syncProductsFromServer(forceUpdate) {
 document.addEventListener("DOMContentLoaded", function () {
     // Capture initial state and start polling so changes by another admin appear automatically
     syncProductsFromServer(false);
+    syncAdminLiveOverview();
     setInterval(function () {
         if (document.visibilityState === "visible") {
             syncProductsFromServer(false);
+            syncAdminLiveOverview();
         }
-    }, 1500);
+    }, 3000);
 });
 
 window.addEventListener("focus", function () {
     syncProductsFromServer(false);
+    syncAdminLiveOverview();
 });
 
 document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") {
         syncProductsFromServer(false);
+        syncAdminLiveOverview();
     }
 });
+
+
+/* ================= REAL-TIME ORDERS, CUSTOMERS & DASHBOARD SYNC ================= */
+
+let lastOrdersSignature = null;
+let lastOrderCount = null;
+let lastCustomersSignature = null;
+let adminOverviewSyncInFlight = false;
+
+function renderSyncedOrders(orders) {
+    const tbody = document.getElementById("orderTable");
+    if (!tbody) return;
+
+    if (!orders || orders.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2rem;color:#888;">No orders yet.</td></tr>';
+        filterAdminOrders();
+        return;
+    }
+
+    let html = "";
+    let lastDate = null;
+
+    orders.forEach(function (o) {
+        if (o.date_ymd && o.date_ymd !== lastDate) {
+            lastDate = o.date_ymd;
+            html +=
+                '<tr class="order-date-group" data-order-date="' + escapeHtml(o.date_ymd) + '">' +
+                '<td colspan="8" style="background:#f0fdf4; color:#065f46; font-weight:800; font-size:13px; padding:10px 14px; border-top:2px solid #bbf7d0; border-bottom:1px solid #bbf7d0;">' +
+                '📅 ' + escapeHtml(o.date_label || o.date_short || o.date_ymd) +
+                '</td></tr>';
+        }
+
+        const itemsHtml = (o.items && o.items.length > 0)
+            ? o.items.map(function (it) { return escapeHtml(it.product_name) + " × " + escapeHtml(it.quantity); }).join("<br>")
+            : '<span style="color: #888;">No items</span>';
+
+        html +=
+            '<tr class="order-data-row" data-order-id="' + escapeHtml(o.id) + '" data-order-date="' + escapeHtml(o.date_ymd || "") + '">' +
+            '<td><strong>#' + escapeHtml(o.order_id) + '</strong></td>' +
+            '<td>' + escapeHtml(o.customer) + '</td>' +
+            '<td>' + itemsHtml + '</td>' +
+            '<td>₹' + escapeHtml(o.total_amount) + '</td>' +
+            '<td>' + escapeHtml(o.payment_method) + '</td>' +
+            '<td><span class="status ' + escapeHtml(o.status) + '">' + escapeHtml(o.status_display || o.status) + '</span></td>' +
+            '<td>' + escapeHtml(o.date_short || "") + '<br><small style="color:#075334; font-weight:700;">' + escapeHtml(o.slot_display || "") + '</small></td>' +
+            '<td><div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">' +
+            '<select class="status-select" onchange="updateOrderStatus(' + Number(o.id) + ', this.value)">' +
+            '<option value="pending"' + (o.status === "pending" ? " selected" : "") + '>Order Placed</option>' +
+            '<option value="confirmed"' + (o.status === "confirmed" ? " selected" : "") + '>Confirmed &amp; Packing</option>' +
+            '<option value="out_for_delivery"' + (o.status === "out_for_delivery" ? " selected" : "") + '>Out for Delivery</option>' +
+            '<option value="delivered"' + (o.status === "delivered" ? " selected" : "") + '>Delivered</option>' +
+            '<option value="cancelled"' + (o.status === "cancelled" ? " selected" : "") + '>Cancelled</option>' +
+            '</select>' +
+            '<a href="/orders/' + encodeURIComponent(o.order_id) + '/invoice/" target="_blank" style="padding:5px 8px; border-radius:6px; background:#e8f5ee; color:#075334; font-weight:700; font-size:12px; text-decoration:none; display:inline-flex; align-items:center; gap:4px;" title="Print Bill / Invoice">📄 Bill</a>' +
+            '<button type="button" class="delete-btn" onclick="deleteOrder(' + Number(o.id) + ', this)" title="Delete Order">🗑 Delete</button>' +
+            '</div></td>' +
+            '</tr>';
+    });
+
+    tbody.innerHTML = html;
+    filterAdminOrders();
+}
+
+function renderSyncedCustomers(customers) {
+    const tbody = document.getElementById("customerTable");
+    if (!tbody) return;
+
+    if (!customers || customers.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2rem;color:#888;">No customers registered yet.</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = customers.map(function (c) {
+        const isProtected = String(c.email || "").trim().toLowerCase() === "khamkaraditya65@gmail.com";
+        let roleCellHtml = "";
+        if (isProtected) {
+            roleCellHtml = '<span style="display:inline-block;padding:5px 10px;border-radius:6px;font-weight:600;font-size:0.85rem;background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc;">🛡️ Admin (Protected)</span>';
+        } else {
+            let styleStr = "padding:5px 10px;border-radius:6px;font-weight:600;font-size:0.85rem;cursor:pointer;outline:none;";
+            if (c.is_staff) styleStr += "background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc;";
+            else if (c.raw_role === "delivery_boy") styleStr += "background:#fef3c7;color:#92400e;border:1px solid #fcd34d;";
+            else styleStr += "background:#f3f4f6;color:#374151;border:1px solid #d1d5db;";
+
+            roleCellHtml =
+                '<select class="role-select" onchange="changeCustomerRole(this)" style="' + styleStr + '">' +
+                '<option value="Customer"' + (!c.is_staff && c.raw_role !== "delivery_boy" ? " selected" : "") + '>👤 Customer</option>' +
+                '<option value="Delivery Boy"' + (c.raw_role === "delivery_boy" ? " selected" : "") + '>🛵 Delivery Boy</option>' +
+                '<option value="Admin"' + (c.is_staff ? " selected" : "") + '>🛡️ Admin</option>' +
+                '</select>';
+        }
+
+        const statusHtml = c.is_active
+            ? '<span class="active-status">Active</span>'
+            : '<span class="inactive-status">Inactive</span>';
+
+        const actionsHtml = isProtected
+            ? '<button class="edit-btn" onclick="editCustomer(this)">✏️ Edit</button>' +
+              '<span style="display:inline-block;padding:6px 10px;border-radius:6px;background:#dcfce7;color:#166534;font-size:0.8rem;font-weight:600;">🔒 Protected</span>'
+            : '<button class="edit-btn" onclick="editCustomer(this)">✏️ Edit</button>' +
+              '<button class="edit-btn" style="background:#4b5563;" onclick="toggleCustomerStatus(this)">' + (c.is_active ? "⛔ Deactivate" : "✅ Activate") + '</button>' +
+              '<button class="delete-btn" onclick="deleteCustomer(this)">🗑 Delete</button>';
+
+        return (
+            '<tr data-customer-id="' + escapeHtml(c.id) + '"' + (isProtected ? ' data-protected="true"' : '') + '>' +
+            '<td><strong>' + escapeHtml(c.name) + '</strong></td>' +
+            '<td>' + escapeHtml(c.phone || "—") + '</td>' +
+            '<td>' + escapeHtml(c.date_joined || "") + '</td>' +
+            '<td>' + escapeHtml(c.order_count) + '</td>' +
+            '<td>₹' + escapeHtml(c.total_spent || "0") + '</td>' +
+            '<td>' + roleCellHtml + '</td>' +
+            '<td>' + statusHtml + '</td>' +
+            '<td>' + actionsHtml + '</td>' +
+            '</tr>'
+        );
+    }).join("");
+
+    const customerSearchInput = document.getElementById("customerSearch");
+    if (customerSearchInput && customerSearchInput.value.trim() !== "") {
+        const search = customerSearchInput.value.toLowerCase();
+        tbody.querySelectorAll("tr").forEach(function (row) {
+            row.style.display = row.innerText.toLowerCase().includes(search) ? "" : "none";
+        });
+    }
+}
+
+function syncAdminLiveOverview() {
+    if (adminOverviewSyncInFlight) return;
+    if (!document.getElementById("orderTable") && !document.getElementById("customerTable")) return;
+
+    adminOverviewSyncInFlight = true;
+    Promise.all([
+        fetch("/admin/api/dashboard/", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }),
+        fetch("/admin/api/orders/", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }),
+        fetch("/admin/api/customers/", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
+    ])
+        .then(function (results) {
+            const dash = results[0];
+            const ordersData = results[1];
+            const customersData = results[2];
+
+            if (dash) {
+                const elOrders = document.getElementById("totalOrders");
+                const elSales = document.getElementById("totalSales");
+                const elCust = document.getElementById("totalCustomers");
+                const elHeading = document.getElementById("allCustomersHeading");
+                if (elOrders) elOrders.textContent = dash.total_orders;
+                if (elSales) elSales.textContent = "₹" + dash.total_sales;
+                if (elCust) elCust.textContent = dash.total_customers;
+                if (elHeading) elHeading.textContent = "All Customers (" + dash.total_customers + ")";
+            }
+
+            if (ordersData && Array.isArray(ordersData.orders)) {
+                const sig = JSON.stringify(ordersData.orders);
+                if (lastOrdersSignature !== null && sig !== lastOrdersSignature) {
+                    if (lastOrderCount !== null && ordersData.orders.length > lastOrderCount) {
+                        showToast("🔔 New order received!", "info");
+                    }
+                    renderSyncedOrders(ordersData.orders);
+                }
+                lastOrdersSignature = sig;
+                lastOrderCount = ordersData.orders.length;
+            }
+
+            if (customersData && Array.isArray(customersData.customers)) {
+                const csig = JSON.stringify(customersData.customers);
+                if (lastCustomersSignature !== null && csig !== lastCustomersSignature) {
+                    renderSyncedCustomers(customersData.customers);
+                }
+                lastCustomersSignature = csig;
+            }
+        })
+        .catch(function (err) {
+            console.error("Admin live sync error:", err);
+        })
+        .finally(function () {
+            adminOverviewSyncInFlight = false;
+        });
+}

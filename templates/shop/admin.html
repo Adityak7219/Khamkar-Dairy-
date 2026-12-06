@@ -331,7 +331,7 @@
 
                         <div>
                             <p>Total Sales</p>
-                            <h2>₹{{ total_sales }}</h2>
+                            <h2 id="totalSales">₹{{ total_sales }}</h2>
                             <span class="{% if sales_change >= 0 %}increase{% else %}decrease{% endif %}">
                                 {% if sales_change >= 0 %}↑{% else %}↓{% endif %} {{ sales_change }}%
                             </span>
@@ -349,7 +349,7 @@
 
                         <div>
                             <p>Total Customers</p>
-                            <h2>{{ total_customers }}</h2>
+                            <h2 id="totalCustomers">{{ total_customers }}</h2>
                             <span class="{% if customers_change >= 0 %}increase{% else %}decrease{% endif %}">
                                 {% if customers_change >= 0 %}↑{% else %}↓{% endif %} {{ customers_change }}%
                             </span>
@@ -765,7 +765,7 @@
                 <div class="product-panel">
 
                     <div class="product-toolbar">
-                        <h2>All Customers ({{ total_customers }})</h2>
+                        <h2 id="allCustomersHeading">All Customers ({{ total_customers }})</h2>
 
                         <div class="product-search">
                             <span>⌕</span>
@@ -2244,7 +2244,7 @@
         </div>
     </div>
 
-    <script src="{% static 'js/admin.js' %}?v=20261205b"></script>
+    <script src="{% static 'js/admin.js' %}?v=20261206"></script>
     <script>
         function setReportPreset(preset) {
             document.getElementById('reportDatePresetInput').value = preset;
